@@ -1,3 +1,5 @@
+using CyLog.Services;
+
 namespace CyLog
 {
     public class Program
@@ -8,6 +10,9 @@ namespace CyLog
 
             // Add services to the container.
             builder.Services.AddControllersWithViews();
+
+            // Register phishing analyzer
+            builder.Services.AddScoped<IPhishingAnalyzer, PhishingAnalyzer>();
 
             var app = builder.Build();
 
