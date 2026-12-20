@@ -1,3 +1,7 @@
+using CyLog.Data;
+using CyLog.Services;
+using Microsoft.EntityFrameworkCore;
+
 namespace CyLog
 {
     public class Program
@@ -9,7 +13,23 @@ namespace CyLog
             // Add services to the container.
             builder.Services.AddControllersWithViews();
 
+            // database (SQLite file next to the app, name can be changed in appsettings.json)
+            string connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=cylog.db";
+            builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+
+            // FR-004, FR-005, FR-006
+            builder.Services.AddScoped<IncidentLifecycleService>();
+
             var app = builder.Build();
+
+            // create the database and sample data when the app starts
+            // (if the models change, delete cylog.db so it gets created again)
+            using (var scope = app.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                db.Database.EnsureCreated();
+                DbSeeder.Seed(db);
+            }
 
             // Configure the HTTP request pipeline.
             if (!app.Environment.IsDevelopment())
