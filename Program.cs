@@ -19,6 +19,7 @@ namespace CyLog
 
             // FR-004, FR-005, FR-006
             builder.Services.AddScoped<IncidentLifecycleService>();
+            builder.Services.AddScoped<IncidentHistoryService>();
 
             var app = builder.Build();
 
