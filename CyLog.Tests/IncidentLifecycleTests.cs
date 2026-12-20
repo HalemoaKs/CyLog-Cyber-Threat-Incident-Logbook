@@ -38,7 +38,7 @@ namespace CyLog.Tests
             _db.Users.AddRange(_reporter, _admin, _inactiveStaff, _staffA, _staffB);
             _db.SaveChanges();
 
-            _service = new IncidentLifecycleService(_db);
+            _service = new IncidentLifecycleService(_db, new IncidentHistoryService(_db));
         }
 
         [TearDown]

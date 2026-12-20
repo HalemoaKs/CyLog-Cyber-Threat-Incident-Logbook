@@ -26,15 +26,17 @@ namespace CyLog.Services
     public class IncidentLifecycleService
     {
         private readonly AppDbContext _db;
+        private readonly IncidentHistoryService _history;
 
         // the normal flow, one step at a time (Closed is not in here on purpose)
         private static readonly string[] StatusFlow = { "Open", "Investigating", "Resolved" };
         private static readonly string[] AllStatuses = { "Open", "Investigating", "Resolved", "Closed" };
         private static readonly string[] ResolutionOutcomes = { "Fixed", "Mitigated", "Escalated", "Accepted Risk", "False Alarm", "Duplicate" };
 
-        public IncidentLifecycleService(AppDbContext db)
+        public IncidentLifecycleService(AppDbContext db, IncidentHistoryService history)
         {
             _db = db;
+            _history = history;
         }
 
         // =====================================================
@@ -92,10 +94,9 @@ namespace CyLog.Services
 
             int? oldAssignee = incident.AssignedTo;
             incident.AssignedTo = responder.UserId;
-            _db.SaveChanges();
-
             // hooks for teammates' features
             RecordHistoryStub(incident.IncidentId, currentUser.UserId, "assigned_to", oldAssignee?.ToString(), responder.UserId.ToString());
+            _db.SaveChanges();
             InitChecklistStub(incident.IncidentId, incident.Type);
             NotifyUserStub(responder.UserId, incident.IncidentId, "You were assigned to incident #" + incident.IncidentId + ".");
 
@@ -187,8 +188,6 @@ namespace CyLog.Services
             }
 
             incident.Status = newStatus;
-            _db.SaveChanges();
-
             RecordHistoryStub(incident.IncidentId, currentUser!.UserId, "status", oldStatus, newStatus);
 
             if (isReopen)
@@ -202,6 +201,8 @@ namespace CyLog.Services
                         "Incident #" + incident.IncidentId + " was reopened: " + request.Reason.Trim());
                 }
             }
+
+            _db.SaveChanges();
 
             return new StatusResponse
             {
@@ -260,8 +261,6 @@ namespace CyLog.Services
                 incident.DuplicateOf = null;
             }
 
-            _db.SaveChanges();
-
             int userId = currentUser!.UserId;
             RecordIfChanged(incident.IncidentId, userId, "resolution_outcome", oldOutcome, incident.ResolutionOutcome);
             RecordIfChanged(incident.IncidentId, userId, "resolution_summary", oldSummary, incident.ResolutionSummary);
@@ -269,6 +268,8 @@ namespace CyLog.Services
             RecordIfChanged(incident.IncidentId, userId, "root_cause", oldRootCause, incident.RootCause);
             RecordIfChanged(incident.IncidentId, userId, "escalated_to", oldEscalatedTo, incident.EscalatedTo);
             RecordIfChanged(incident.IncidentId, userId, "duplicate_of", oldDuplicateOf?.ToString(), incident.DuplicateOf?.ToString());
+
+            _db.SaveChanges();
 
             return new ResolutionResponse
             {
@@ -410,7 +411,7 @@ namespace CyLog.Services
 
         private void RecordHistoryStub(int incidentId, int changedBy, string field, string? oldVal, string? newVal)
         {
-            // TODO: connect to FR-007 incident_history table
+            _history.RecordHistory(incidentId, changedBy, field, oldVal, newVal);
         }
 
         private void NotifyUserStub(int userId, int incidentId, string message)
