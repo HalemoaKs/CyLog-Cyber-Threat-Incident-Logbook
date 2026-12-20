@@ -7,7 +7,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+  </ItemGroup>
+
+  <!-- the test project lives inside this folder, so keep its files out of the web project -->
+  <ItemGroup>
+    <Compile Remove="CyLog.Tests\**" />
+    <Content Remove="CyLog.Tests\**" />
+    <EmbeddedResource Remove="CyLog.Tests\**" />
+    <None Remove="CyLog.Tests\**" />
   </ItemGroup>
 
 </Project>
