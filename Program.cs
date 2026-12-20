@@ -21,8 +21,11 @@ namespace CyLog
             builder.Services.AddScoped<IncidentLifecycleService>();
             builder.Services.AddScoped<IncidentHistoryService>();
 
-            // Register phishing analyzer
+            // Register phishing analyzer and FR-010, FR-013, FR-015, FR-016 services
             builder.Services.AddScoped<IPhishingAnalyzer, PhishingAnalyzer>();
+            builder.Services.AddScoped<PhishingService>();
+            builder.Services.AddScoped<ClosureService>();
+            builder.Services.AddScoped<IncidentNoteService>();
 
             var app = builder.Build();
 
