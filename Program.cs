@@ -1,5 +1,7 @@
 using CyLog.Data;
+using CyLog.Models.DTOs;
 using CyLog.Services;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 
 namespace CyLog
@@ -16,6 +18,50 @@ namespace CyLog
             // database (SQLite file next to the app, name can be changed in appsettings.json)
             string connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=cylog.db";
             builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+
+            // FR-001, FR-002: cookie session authentication (30-minute inactivity timeout)
+            builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+                .AddCookie(options =>
+                {
+                    options.Cookie.Name = "cylog_session";
+                    options.Cookie.HttpOnly = true;
+                    options.Cookie.SameSite = SameSiteMode.Lax;
+                    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                    options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+                    options.SlidingExpiration = true;
+                    options.Events.OnRedirectToLogin = context =>
+                    {
+                        if (context.Request.Path.StartsWithSegments("/api"))
+                        {
+                            context.Response.StatusCode = 401;
+                            ErrorResponse body = new ErrorResponse();
+                            body.Error.Code = "UNAUTHENTICATED";
+                            body.Error.Message = "You must be logged in.";
+                            return context.Response.WriteAsJsonAsync(body);
+                        }
+                        context.Response.Redirect(context.RedirectUri);
+                        return Task.CompletedTask;
+                    };
+                    options.Events.OnRedirectToAccessDenied = context =>
+                    {
+                        if (context.Request.Path.StartsWithSegments("/api"))
+                        {
+                            context.Response.StatusCode = 403;
+                            ErrorResponse body = new ErrorResponse();
+                            body.Error.Code = "FORBIDDEN";
+                            body.Error.Message = "You do not have permission to view this page.";
+                            return context.Response.WriteAsJsonAsync(body);
+                        }
+                        context.Response.Redirect(context.RedirectUri);
+                        return Task.CompletedTask;
+                    };
+                });
+
+            // FR-001, FR-002, FR-003
+            builder.Services.AddScoped<CurrentUserService>();
+            builder.Services.AddScoped<AuthService>();
+            builder.Services.AddScoped<UserService>();
+            builder.Services.AddScoped<IncidentService>();
 
             // FR-004, FR-005, FR-006
             builder.Services.AddScoped<IncidentLifecycleService>();
@@ -50,6 +96,7 @@ namespace CyLog
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 db.Database.EnsureCreated();
                 DbSeeder.Seed(db);
+                AuthSeeder.SeedPasswords(db);
             }
 
             // Configure the HTTP request pipeline.
@@ -63,6 +110,7 @@ namespace CyLog
             app.UseHttpsRedirection();
             app.UseRouting();
 
+            app.UseAuthentication();
             app.UseAuthorization();
 
             app.MapStaticAssets();
