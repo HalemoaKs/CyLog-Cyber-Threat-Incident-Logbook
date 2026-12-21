@@ -12,6 +12,8 @@ namespace CyLog.Data
         public DbSet<User> Users { get; set; } = null!;
         public DbSet<Incident> Incidents { get; set; } = null!;
         public DbSet<IncidentHistory> IncidentHistories { get; set; } = null!;
+        // FR-016: investigation notes table
+        public DbSet<IncidentNote> IncidentNotes { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -47,6 +49,39 @@ namespace CyLog.Data
                 .WithMany()
                 .HasForeignKey(h => h.ChangedBy)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-013: incidents.closed_by -> users.user_id
+            modelBuilder.Entity<Incident>()
+                .HasOne<User>()
+                .WithMany()
+                .HasForeignKey(i => i.ClosedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-010: phishing_analyses foreign keys
+            modelBuilder.Entity<PhishingAnalysis>()
+                .HasOne<User>()
+                .WithMany()
+                .HasForeignKey(p => p.AnalyzedBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PhishingAnalysis>()
+                .HasOne<Incident>()
+                .WithMany()
+                .HasForeignKey(p => p.IncidentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-016: incident_notes foreign keys
+            modelBuilder.Entity<IncidentNote>()
+                .HasOne<Incident>()
+                .WithMany()
+                .HasForeignKey(n => n.IncidentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<IncidentNote>()
+                .HasOne<User>()
+                .WithMany()
+                .HasForeignKey(n => n.AuthorId)
+                .OnDelete(DeleteBehavior.Restrict);
         }
 
         // updated_at must change on every save, so I do it here once
@@ -72,6 +107,13 @@ namespace CyLog.Data
                 if (entry.State == EntityState.Modified || entry.State == EntityState.Deleted)
                     throw new InvalidOperationException("History entries cannot be edited or deleted.");
             }
+
+            // FR-016: notes cannot be edited or deleted after saving (FSD Section 7)
+            foreach (var entry in ChangeTracker.Entries<IncidentNote>())
+            {
+                if (entry.State == EntityState.Modified || entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Notes cannot be edited or deleted.");
+            }
         }
 
         private void SetUpdatedAt()
@@ -84,5 +126,9 @@ namespace CyLog.Data
                 }
             }
         }
+
+        // Phishing analysis records
+        public DbSet<PhishingAnalysis> PhishingAnalyses
+            => Set<PhishingAnalysis>();
     }
 }
