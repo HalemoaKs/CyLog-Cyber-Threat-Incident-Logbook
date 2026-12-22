@@ -73,6 +73,9 @@ namespace CyLog
             builder.Services.AddScoped<ClosureService>();
             builder.Services.AddScoped<IncidentNoteService>();
 
+            // FR-014: Reporter fix confirmation
+            builder.Services.AddScoped<ReporterFeedbackService>();
+
             var app = builder.Build();
 
             // create the database and sample data when the app starts
