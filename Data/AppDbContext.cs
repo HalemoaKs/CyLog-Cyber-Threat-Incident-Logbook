@@ -14,6 +14,8 @@ namespace CyLog.Data
         public DbSet<IncidentHistory> IncidentHistories { get; set; } = null!;
         // FR-016: investigation notes table
         public DbSet<IncidentNote> IncidentNotes { get; set; } = null!;
+        // FR-018: in-app notifications
+        public DbSet<Notification> Notifications { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -81,6 +83,19 @@ namespace CyLog.Data
                 .HasOne<User>()
                 .WithMany()
                 .HasForeignKey(n => n.AuthorId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-018: notification recipients and related incidents
+            modelBuilder.Entity<Notification>()
+                .HasOne<User>()
+                .WithMany()
+                .HasForeignKey(n => n.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Notification>()
+                .HasOne<Incident>()
+                .WithMany()
+                .HasForeignKey(n => n.IncidentId)
                 .OnDelete(DeleteBehavior.Restrict);
         }
 

@@ -27,16 +27,18 @@ namespace CyLog.Services
     {
         private readonly AppDbContext _db;
         private readonly IncidentHistoryService _history;
+        private readonly NotificationService _notifications;
 
         // the normal flow, one step at a time (Closed is not in here on purpose)
         private static readonly string[] StatusFlow = { "Open", "Investigating", "Resolved" };
         private static readonly string[] AllStatuses = { "Open", "Investigating", "Resolved", "Closed" };
         private static readonly string[] ResolutionOutcomes = { "Fixed", "Mitigated", "Escalated", "Accepted Risk", "False Alarm", "Duplicate" };
 
-        public IncidentLifecycleService(AppDbContext db, IncidentHistoryService history)
+        public IncidentLifecycleService(AppDbContext db, IncidentHistoryService history, NotificationService notifications)
         {
             _db = db;
             _history = history;
+            _notifications = notifications;
         }
 
         // =====================================================
@@ -96,9 +98,9 @@ namespace CyLog.Services
             incident.AssignedTo = responder.UserId;
             // hooks for teammates' features
             RecordHistoryStub(incident.IncidentId, currentUser.UserId, "assigned_to", oldAssignee?.ToString(), responder.UserId.ToString());
+            NotifyUserStub(responder.UserId, incident.IncidentId, "Incident #" + incident.IncidentId + " was assigned to you.");
             _db.SaveChanges();
             InitChecklistStub(incident.IncidentId, incident.Type);
-            NotifyUserStub(responder.UserId, incident.IncidentId, "You were assigned to incident #" + incident.IncidentId + ".");
 
             return new AssignmentResponse
             {
@@ -195,11 +197,19 @@ namespace CyLog.Services
                 // also log the reason, and tell the responder (if somebody else reopened it)
                 RecordHistoryStub(incident.IncidentId, currentUser.UserId, "reopen_reason", null, request.Reason!.Trim());
 
-                if (incident.AssignedTo != null && incident.AssignedTo != currentUser.UserId)
+                if (incident.AssignedTo != null)
                 {
                     NotifyUserStub(incident.AssignedTo.Value, incident.IncidentId,
-                        "Incident #" + incident.IncidentId + " was reopened: " + request.Reason.Trim());
+                        "Incident #" + incident.IncidentId + " was returned to Investigating.");
                 }
+            }
+
+            if (newStatus == "Resolved")
+            {
+                NotifyUserStub(incident.ReportedBy, incident.IncidentId,
+                    "Incident #" + incident.IncidentId + " was resolved. Please tell us if the problem is fixed.");
+                _notifications.NotifyAdministrators(incident.IncidentId,
+                    "Incident #" + incident.IncidentId + " is resolved and waiting for closure review.");
             }
 
             _db.SaveChanges();
@@ -416,7 +426,7 @@ namespace CyLog.Services
 
         private void NotifyUserStub(int userId, int incidentId, string message)
         {
-            // TODO: connect to FR-018 notifications table
+            _notifications.NotifyUser(userId, incidentId, message);
         }
 
         private void InitChecklistStub(int incidentId, string incidentType)

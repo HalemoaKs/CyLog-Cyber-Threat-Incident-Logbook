@@ -19,7 +19,21 @@ namespace CyLog
 
             // FR-004, FR-005, FR-006
             builder.Services.AddScoped<IncidentLifecycleService>();
+
+            // FR-007
             builder.Services.AddScoped<IncidentHistoryService>();
+
+            // FR-008
+            builder.Services.AddScoped<IncidentListService>();
+
+            // FR-009
+            builder.Services.AddScoped<IncidentExportService>();
+
+            // FR-012
+            builder.Services.AddScoped<DashboardService>();
+
+            // FR-018
+            builder.Services.AddScoped<NotificationService>();
 
             // Register phishing analyzer and FR-010, FR-013, FR-015, FR-016 services
             builder.Services.AddScoped<IPhishingAnalyzer, PhishingAnalyzer>();

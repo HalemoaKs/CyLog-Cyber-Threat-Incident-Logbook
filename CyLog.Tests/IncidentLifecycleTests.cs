@@ -4,6 +4,8 @@ using CyLog.Models.DTOs;
 using CyLog.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CyLog.Tests
 {
@@ -38,7 +40,11 @@ namespace CyLog.Tests
             _db.Users.AddRange(_reporter, _admin, _inactiveStaff, _staffA, _staffB);
             _db.SaveChanges();
 
-            _service = new IncidentLifecycleService(_db, new IncidentHistoryService(_db));
+            var notifications = new NotificationService(
+                _db,
+                new ConfigurationBuilder().Build(),
+                NullLogger<NotificationService>.Instance);
+            _service = new IncidentLifecycleService(_db, new IncidentHistoryService(_db), notifications);
         }
 
         [TearDown]
