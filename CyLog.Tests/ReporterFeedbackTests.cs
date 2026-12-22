@@ -7,6 +7,8 @@ using CyLog.Models.DTOs;
 using CyLog.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CyLog.Tests
 {
@@ -50,7 +52,11 @@ namespace CyLog.Tests
 
             _historyService = new IncidentHistoryService(_db);
             _noteService = new IncidentNoteService(_db);
-            _lifecycleService = new IncidentLifecycleService(_db, _historyService);
+            var notifications = new NotificationService(
+                _db,
+                new ConfigurationBuilder().Build(),
+                NullLogger<NotificationService>.Instance);
+            _lifecycleService = new IncidentLifecycleService(_db, _historyService, notifications);
             _closureService = new ClosureService(_db, _historyService);
             _feedbackService = new ReporterFeedbackService(_db, _historyService);
         }
