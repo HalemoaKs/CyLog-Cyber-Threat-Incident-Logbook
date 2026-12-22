@@ -97,6 +97,11 @@ namespace CyLog.Data
                 .WithMany()
                 .HasForeignKey(n => n.IncidentId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-001: users.email must be unique (FSD Section 7)
+            modelBuilder.Entity<User>()
+                .HasIndex(u => u.Email)
+                .IsUnique();
         }
 
         // updated_at must change on every save, so I do it here once
