@@ -38,6 +38,10 @@ namespace CyLog.Models.DTOs
         [JsonPropertyName("created_at")]
         public string CreatedAt { get; set; } = "";
 
+        [JsonPropertyName("respond_by")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? RespondBy { get; set; }
+
         // included when the report is labeled Possible Phishing (FSD Section 7)
         [JsonPropertyName("phishing_label")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -121,6 +125,7 @@ namespace CyLog.Models.DTOs
         public string? ClosureNote { get; set; }
 
         [JsonPropertyName("respond_by")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? RespondBy { get; set; }
 
         [JsonPropertyName("created_at")]
@@ -131,5 +136,14 @@ namespace CyLog.Models.DTOs
 
         [JsonPropertyName("closed_at")]
         public string? ClosedAt { get; set; }
+
+        // FR-019: true when status is Open and past respond_by
+        [JsonPropertyName("is_overdue")]
+        public bool IsOverdue { get; set; }
+
+        // FR-017: checklist progress and incomplete steps (shown to IT Staff & Administrators)
+        [JsonPropertyName("checklist")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecklistProgressDto? Checklist { get; set; }
     }
 }

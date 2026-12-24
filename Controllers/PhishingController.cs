@@ -40,6 +40,26 @@ namespace CyLog.Controllers
             }
         }
 
+        // FR-011: POST /api/phishing/{analysis_id}/convert
+        [HttpPost("{analysisId:int}/convert")]
+        public IActionResult Convert(int analysisId, [FromBody] PhishingConvertRequest? request)
+        {
+            try
+            {
+                User? currentUser = GetCurrentUser();
+                PhishingConvertResponse result = _service.ConvertToIncident(analysisId, request, currentUser);
+                return StatusCode(201, result);
+            }
+            catch (IncidentLifecycleException ex)
+            {
+                return MakeError(ex);
+            }
+            catch (Exception)
+            {
+                return ServerError();
+            }
+        }
+
         // FR-015: PATCH /api/incidents/{id}/phishing-review
         // Leading "/" overrides the class-level [Route("api/phishing")] to match FSD Section 7.
         [HttpPatch("/api/incidents/{id:int}/phishing-review")]

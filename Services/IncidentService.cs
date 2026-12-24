@@ -12,6 +12,9 @@ namespace CyLog.Services
         private readonly AppDbContext _db;
         private readonly IPhishingAnalyzer _analyzer;
         private readonly IncidentHistoryService _history;
+        private readonly ResponseTargetCalculator _targetCalculator;
+        private readonly ChecklistService _checklist;
+        private readonly NotificationService? _notifications;
 
         // BR-1: allowed incident types
         private static readonly string[] AllowedTypes =
@@ -36,11 +39,20 @@ namespace CyLog.Services
 
         private const int MaxDescriptionLength = 2000;
 
-        public IncidentService(AppDbContext db, IPhishingAnalyzer analyzer, IncidentHistoryService history)
+        public IncidentService(
+            AppDbContext db,
+            IPhishingAnalyzer analyzer,
+            IncidentHistoryService history,
+            ResponseTargetCalculator? targetCalculator = null,
+            ChecklistService? checklist = null,
+            NotificationService? notifications = null)
         {
             _db = db;
             _analyzer = analyzer;
             _history = history;
+            _targetCalculator = targetCalculator ?? new ResponseTargetCalculator(db);
+            _checklist = checklist ?? new ChecklistService(db, history);
+            _notifications = notifications;
         }
 
         // =====================================================
@@ -161,7 +173,8 @@ namespace CyLog.Services
                 PhishingLabel = phishingLabel,
                 PhishingReview = phishingReview,
                 ReporterFeedback = "Not asked",
-                CreatedAt = now
+                CreatedAt = now,
+                RespondBy = _targetCalculator.CalculateRespondBy(now, cleanSeverity)
             };
 
             _db.Incidents.Add(incident);
@@ -198,7 +211,8 @@ namespace CyLog.Services
                 Status = incident.Status,
                 AssignedTo = incident.AssignedTo,
                 ReportedBy = incident.ReportedBy,
-                CreatedAt = IncidentLifecycleService.ToIso(incident.CreatedAt)
+                CreatedAt = IncidentLifecycleService.ToIso(incident.CreatedAt),
+                RespondBy = incident.RespondBy.HasValue ? IncidentLifecycleService.ToIso(incident.RespondBy.Value) : null
             };
 
             if (!analyzerFailed && analysisResult != null && analysisResult.IsPossiblePhishing)
@@ -219,7 +233,7 @@ namespace CyLog.Services
         // =====================================================
         // FR-003: View a single incident with resolution details
         // =====================================================
-        public IncidentDetailResponse GetIncidentById(int incidentId, User? currentUser)
+        public IncidentDetailResponse GetIncidentById(int incidentId, User? currentUser, DateTime? nowUtc = null)
         {
             if (currentUser == null)
             {
@@ -236,6 +250,18 @@ namespace CyLog.Services
             if (currentUser.Role == "Reporter" && incident.ReportedBy != currentUser.UserId)
             {
                 throw new IncidentLifecycleException(403, "FORBIDDEN", "You do not have permission to view this page.");
+            }
+
+            DateTime now = nowUtc ?? DateTime.UtcNow;
+            if (_notifications != null)
+            {
+                _targetCalculator.NotifyOverdueIncidents(_notifications, now);
+            }
+
+            ChecklistProgressDto? checklistSummary = null;
+            if (currentUser.Role == "IT Staff" || currentUser.Role == "Administrator")
+            {
+                checklistSummary = _checklist.GetChecklistSummary(incident.IncidentId);
             }
 
             return new IncidentDetailResponse
@@ -263,7 +289,9 @@ namespace CyLog.Services
                 RespondBy = incident.RespondBy.HasValue ? IncidentLifecycleService.ToIso(incident.RespondBy.Value) : null,
                 CreatedAt = IncidentLifecycleService.ToIso(incident.CreatedAt),
                 UpdatedAt = IncidentLifecycleService.ToIso(incident.UpdatedAt),
-                ClosedAt = incident.ClosedAt.HasValue ? IncidentLifecycleService.ToIso(incident.ClosedAt.Value) : null
+                ClosedAt = incident.ClosedAt.HasValue ? IncidentLifecycleService.ToIso(incident.ClosedAt.Value) : null,
+                IsOverdue = ResponseTargetCalculator.IsOverdue(incident, now),
+                Checklist = checklistSummary
             };
         }
 
