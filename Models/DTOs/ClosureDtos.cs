@@ -36,5 +36,10 @@ namespace CyLog.Models.DTOs
         [JsonPropertyName("self_closed")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? SelfClosed { get; set; }
+
+        // FR-017 / US-8: expose unfinished checklist items to Administrators during closure review
+        [JsonPropertyName("checklist")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ChecklistProgressDto? Checklist { get; set; }
     }
 }

@@ -19,10 +19,17 @@ public class IncidentListService
     private static readonly string[] Sorts = { "newest", "severity_desc" };
 
     private readonly AppDbContext _db;
+    private readonly ResponseTargetCalculator _targetCalculator;
+    private readonly NotificationService? _notifications;
 
-    public IncidentListService(AppDbContext db)
+    public IncidentListService(
+        AppDbContext db,
+        ResponseTargetCalculator? targetCalculator = null,
+        NotificationService? notifications = null)
     {
         _db = db;
+        _targetCalculator = targetCalculator ?? new ResponseTargetCalculator(db);
+        _notifications = notifications;
     }
 
     // GET api/incidents (FR-008)
@@ -62,6 +69,11 @@ public class IncidentListService
         response.Total = total;
 
         DateTime now = DateTime.UtcNow;
+        if (_notifications != null)
+        {
+            _targetCalculator.NotifyOverdueIncidents(_notifications, now);
+        }
+
         foreach (var row in rows)
         {
             var item = new FilteredIncidentItemDto();
@@ -80,7 +92,8 @@ public class IncidentListService
                 item.PhishingLabel = row.PhishingLabel;
             }
             item.ResolutionOutcome = row.ResolutionOutcome;
-            item.IsOverdue = row.Status == "Open" && row.RespondBy != null && row.RespondBy < now;
+            item.RespondBy = row.RespondBy.HasValue ? IncidentLifecycleService.ToIso(row.RespondBy.Value) : null;
+            item.IsOverdue = ResponseTargetCalculator.IsOverdue(row, now);
             response.Items.Add(item);
         }
 

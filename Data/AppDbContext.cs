@@ -16,6 +16,11 @@ namespace CyLog.Data
         public DbSet<IncidentNote> IncidentNotes { get; set; } = null!;
         // FR-018: in-app notifications
         public DbSet<Notification> Notifications { get; set; } = null!;
+        // FR-017: response checklists per incident type
+        public DbSet<ChecklistTemplate> ChecklistTemplates { get; set; } = null!;
+        public DbSet<ChecklistItem> ChecklistItems { get; set; } = null!;
+        // FR-019: configurable response target hours per severity
+        public DbSet<ResponseTarget> ResponseTargets { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -102,6 +107,31 @@ namespace CyLog.Data
             modelBuilder.Entity<User>()
                 .HasIndex(u => u.Email)
                 .IsUnique();
+
+            // FR-017: checklist_templates unique (incident_type, step_order) + seeded steps
+            modelBuilder.Entity<ChecklistTemplate>()
+                .HasIndex(t => new { t.IncidentType, t.StepOrder })
+                .IsUnique();
+
+            modelBuilder.Entity<ChecklistTemplate>()
+                .HasData(ChecklistAndTargetSeeder.GetChecklistTemplates());
+
+            // FR-017: incident_checklist foreign keys
+            modelBuilder.Entity<ChecklistItem>()
+                .HasOne<Incident>()
+                .WithMany()
+                .HasForeignKey(c => c.IncidentId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<ChecklistItem>()
+                .HasOne<User>()
+                .WithMany()
+                .HasForeignKey(c => c.DoneBy)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // FR-019: seeded BR-12 default response targets
+            modelBuilder.Entity<ResponseTarget>()
+                .HasData(ChecklistAndTargetSeeder.GetDefaultResponseTargets());
         }
 
         // updated_at must change on every save, so I do it here once

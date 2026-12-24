@@ -46,6 +46,9 @@ public class FilteredIncidentItemDto
     [JsonPropertyName("resolution_outcome")]
     public string? ResolutionOutcome { get; set; }
 
+    [JsonPropertyName("respond_by")]
+    public string? RespondBy { get; set; }
+
     [JsonPropertyName("is_overdue")]
     public bool IsOverdue { get; set; }
 }

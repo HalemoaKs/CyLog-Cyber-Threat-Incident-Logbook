@@ -28,17 +28,23 @@ namespace CyLog.Services
         private readonly AppDbContext _db;
         private readonly IncidentHistoryService _history;
         private readonly NotificationService _notifications;
+        private readonly ChecklistService _checklist;
 
         // the normal flow, one step at a time (Closed is not in here on purpose)
         private static readonly string[] StatusFlow = { "Open", "Investigating", "Resolved" };
         private static readonly string[] AllStatuses = { "Open", "Investigating", "Resolved", "Closed" };
         private static readonly string[] ResolutionOutcomes = { "Fixed", "Mitigated", "Escalated", "Accepted Risk", "False Alarm", "Duplicate" };
 
-        public IncidentLifecycleService(AppDbContext db, IncidentHistoryService history, NotificationService notifications)
+        public IncidentLifecycleService(
+            AppDbContext db,
+            IncidentHistoryService history,
+            NotificationService notifications,
+            ChecklistService? checklist = null)
         {
             _db = db;
             _history = history;
             _notifications = notifications;
+            _checklist = checklist ?? new ChecklistService(db, history);
         }
 
         // =====================================================
@@ -431,7 +437,7 @@ namespace CyLog.Services
 
         private void InitChecklistStub(int incidentId, string incidentType)
         {
-            // TODO: connect to FR-017 incident_checklist table
+            _checklist.InitializeChecklistForIncident(incidentId, incidentType);
         }
     }
 }

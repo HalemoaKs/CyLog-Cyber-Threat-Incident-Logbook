@@ -12,14 +12,16 @@ namespace CyLog.Services
     {
         private readonly AppDbContext _db;
         private readonly IncidentHistoryService _history;
+        private readonly ChecklistService _checklist;
 
         // Outcomes that require reporter confirmation (or 3 days elapsed) before closure (BR-11).
         private static readonly string[] ConfirmationRequiredOutcomes = { "Fixed", "Mitigated", "Escalated" };
 
-        public ClosureService(AppDbContext db, IncidentHistoryService history)
+        public ClosureService(AppDbContext db, IncidentHistoryService history, ChecklistService? checklist = null)
         {
             _db = db;
             _history = history;
+            _checklist = checklist ?? new ChecklistService(db, history);
         }
 
         // POST /api/incidents/{id}/closure-review
@@ -147,7 +149,8 @@ namespace CyLog.Services
                 IncidentId = incident.IncidentId,
                 Status = incident.Status,
                 ClosedBy = incident.ClosedBy,
-                SelfClosed = isSelfClosed
+                SelfClosed = isSelfClosed,
+                Checklist = _checklist.GetChecklistSummary(incident.IncidentId)
             };
         }
 
@@ -175,7 +178,8 @@ namespace CyLog.Services
             return new ClosureReviewResponse
             {
                 IncidentId = incident.IncidentId,
-                Status = incident.Status
+                Status = incident.Status,
+                Checklist = _checklist.GetChecklistSummary(incident.IncidentId)
             };
         }
     }

@@ -90,6 +90,12 @@ namespace CyLog
             // FR-014: Reporter fix confirmation
             builder.Services.AddScoped<ReporterFeedbackService>();
 
+            // FR-017: Response checklists per incident type
+            builder.Services.AddScoped<ChecklistService>();
+
+            // FR-019: Response targets & overdue tracking
+            builder.Services.AddScoped<ResponseTargetCalculator>();
+
             var app = builder.Build();
 
             // create the database and sample data when the app starts
