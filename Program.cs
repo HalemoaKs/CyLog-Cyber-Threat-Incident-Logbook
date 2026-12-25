@@ -133,7 +133,20 @@ namespace CyLog
             }
 
             app.UseHttpsRedirection();
-            app.UseStaticFiles();
+            // JS modules (ui.js, pages/*.js) are imported without a ?v= hash, so force the browser
+            // to revalidate scripts/styles (cheap 304 via ETag) instead of reusing stale cached copies.
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = ctx =>
+                {
+                    string path = ctx.File.Name;
+                    if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ||
+                        path.EndsWith(".css", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ctx.Context.Response.Headers["Cache-Control"] = "no-cache";
+                    }
+                }
+            });
             app.UseRouting();
 
             app.UseAuthentication();
