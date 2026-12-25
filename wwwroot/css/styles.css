@@ -1256,6 +1256,7 @@ dl.meta-list {
   gap: 0.55rem 0.75rem;
   margin: 0;
   font-size: 0.84rem;
+  align-items: start;
 }
 dl.meta-list dt {
   color: var(--muted);
@@ -1338,6 +1339,7 @@ dl.meta-list dd {
 .checklist li { padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
 .checklist li:last-child { border-bottom: none; }
 .checklist label { display: flex; gap: 0.6rem; align-items: flex-start; cursor: pointer; }
+.checklist input[type="checkbox"] { margin-top: 0.25rem; flex-shrink: 0; }
 .checklist .done-text { text-decoration: line-through; color: var(--muted); }
 .checklist .meta { display: block; margin-left: 1.65rem; margin-top: 0.15rem; color: var(--muted); font-size: 0.76rem; }
 
