@@ -176,7 +176,7 @@ export function avatar(name, size) {
   let hash = 0;
   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
   const bg = AVATAR_COLORS[hash % AVATAR_COLORS.length];
-  return el("span", { class: "avatar" + (size ? " " + size : ""), style: "background:" + bg, title: text }, initials);
+  return el("span", { class: "avatar" + (size ? " " + size : ""), style: "background:" + bg, title: text }, el("span", null, initials));
 }
 
 export function userChip(name, size) {
