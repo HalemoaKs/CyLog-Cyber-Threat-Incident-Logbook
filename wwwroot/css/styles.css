@@ -497,28 +497,25 @@ body.auth-mode #page {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1;
-  color: #ffffff;
   flex-shrink: 0;
-  letter-spacing: 0;
+  overflow: hidden;
+  user-select: none;
 }
-.avatar > span {
+.avatar.sm { width: 24px; height: 24px; }
+.avatar.lg { width: 36px; height: 36px; }
+.avatar-svg {
   display: block;
-  text-box-trim: trim-both;
-  text-box-edge: cap alphabetic;
+  width: 100%;
+  height: 100%;
 }
-@supports not (text-box-trim: trim-both) {
-  .avatar > span { transform: translateY(0.06em); }
-}
-.avatar.sm { width: 24px; height: 24px; font-size: 0.66rem; }
-.avatar.lg { width: 36px; height: 36px; font-size: 0.82rem; }
 .user-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+}
+td .user-chip > span:not(.avatar) {
+  white-space: nowrap;
 }
 
 /* ==================== CARDS & GRIDS ==================== */

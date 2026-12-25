@@ -450,7 +450,7 @@ export async function incidentDetailPage(root, ctx) {
         pane.append(el("ul", { class: "timeline" }, notes.map((n) => {
           const authorName = nameOf(users, n.author_id);
           return el("li", null,
-            avatar(authorName, "sm"),
+            avatar(authorName),
             el("div", { class: "timeline-content" },
               el("div", { class: "meta" }, el("strong", { style: "color:var(--text)" }, authorName), timeTag(n.created_at)),
               el("div", { class: "text" }, n.note_text)));
