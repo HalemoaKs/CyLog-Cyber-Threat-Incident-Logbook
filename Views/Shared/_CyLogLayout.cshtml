@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] - CyLog</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="~/css/styles.css" asp-append-version="true" />
+</head>
+<body data-page="@ViewData["Page"]">
+    <header id="topbar" class="topbar"></header>
+
+    <main id="main" class="container">
+        @RenderBody()
+        <noscript>
+            <div class="alert error">JavaScript is needed to use CyLog.</div>
+        </noscript>
+    </main>
+
+    <footer class="footer">
+        <span>CyLog Incident Logbook</span>
+        <span id="health" class="health">checking API...</span>
+    </footer>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <script type="module" src="~/js/app.js" asp-append-version="true"></script>
+</body>
+</html>
