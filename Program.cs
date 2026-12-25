@@ -15,9 +15,18 @@ namespace CyLog
             // Add services to the container.
             builder.Services.AddControllersWithViews();
 
-            // database (SQLite file next to the app, name can be changed in appsettings.json)
-            string connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=cylog.db";
-            builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+            // Database (PostgreSQL / Supabase via Npgsql)
+            // Accepts either an Npgsql key-value connection string or a Supabase postgresql:// URI.
+            string? rawConnectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+                ?? builder.Configuration["DATABASE_URL"];
+            string connectionString = PostgresConnectionHelper.NormalizeConnectionString(rawConnectionString ?? string.Empty);
+
+            builder.Services.AddDbContext<AppDbContext>(options =>
+                options.UseNpgsql(connectionString, npgsql =>
+                    npgsql.EnableRetryOnFailure(
+                        maxRetryCount: 3,
+                        maxRetryDelay: TimeSpan.FromSeconds(5),
+                        errorCodesToAdd: null)));
 
             // FR-001, FR-002: cookie session authentication (30-minute inactivity timeout)
             builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -98,14 +107,21 @@ namespace CyLog
 
             var app = builder.Build();
 
-            // create the database and sample data when the app starts
-            // (if the models change, delete cylog.db so it gets created again)
+            // Apply pending EF Core migrations automatically on startup,
+            // and seed sample users/incidents only in Development (or when explicitly enabled).
             using (var scope = app.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                db.Database.EnsureCreated();
-                DbSeeder.Seed(db);
-                AuthSeeder.SeedPasswords(db);
+                db.Database.Migrate();
+
+                bool seedSampleData = app.Environment.IsDevelopment() ||
+                    builder.Configuration.GetValue<bool>("Database:SeedSampleData");
+
+                if (seedSampleData)
+                {
+                    DbSeeder.Seed(db);
+                    AuthSeeder.SeedPasswords(db);
+                }
             }
 
             // Configure the HTTP request pipeline.

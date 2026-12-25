@@ -132,6 +132,25 @@ namespace CyLog.Data
             // FR-019: seeded BR-12 default response targets
             modelBuilder.Entity<ResponseTarget>()
                 .HasData(ChecklistAndTargetSeeder.GetDefaultResponseTargets());
+
+            // Query performance indexes for incident lists, dashboard aggregations, timelines, and notifications
+            modelBuilder.Entity<Incident>()
+                .HasIndex(i => new { i.Status, i.Severity });
+
+            modelBuilder.Entity<Incident>()
+                .HasIndex(i => i.IncidentDate);
+
+            modelBuilder.Entity<IncidentHistory>()
+                .HasIndex(h => new { h.IncidentId, h.ChangedAt });
+
+            modelBuilder.Entity<IncidentNote>()
+                .HasIndex(n => new { n.IncidentId, n.CreatedAt });
+
+            modelBuilder.Entity<Notification>()
+                .HasIndex(n => new { n.UserId, n.IsRead, n.CreatedAt });
+
+            modelBuilder.Entity<PhishingAnalysis>()
+                .HasIndex(p => p.CreatedAt);
         }
 
         // updated_at must change on every save, so I do it here once
@@ -140,6 +159,7 @@ namespace CyLog.Data
         {
             CheckHistoryIsReadOnly();
             SetUpdatedAt();
+            NormalizeDateTimesToUtc();
             return base.SaveChanges(acceptAllChangesOnSuccess);
         }
 
@@ -147,6 +167,7 @@ namespace CyLog.Data
         {
             CheckHistoryIsReadOnly();
             SetUpdatedAt();
+            NormalizeDateTimesToUtc();
             return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         }
 
@@ -173,6 +194,32 @@ namespace CyLog.Data
                 if (entry.State == EntityState.Added || entry.State == EntityState.Modified)
                 {
                     entry.Entity.UpdatedAt = DateTime.UtcNow;
+                }
+            }
+        }
+
+        // Npgsql requires DateTimeKind.Utc for PostgreSQL 'timestamp with time zone' columns.
+        // Form/JSON dates often deserialize with DateTimeKind.Unspecified, so normalize them once here.
+        private void NormalizeDateTimesToUtc()
+        {
+            foreach (var entry in ChangeTracker.Entries())
+            {
+                if (entry.State != EntityState.Added && entry.State != EntityState.Modified)
+                    continue;
+
+                foreach (var property in entry.Properties)
+                {
+                    if (property.CurrentValue is DateTime dt)
+                    {
+                        if (dt.Kind == DateTimeKind.Unspecified)
+                        {
+                            property.CurrentValue = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+                        }
+                        else if (dt.Kind == DateTimeKind.Local)
+                        {
+                            property.CurrentValue = dt.ToUniversalTime();
+                        }
+                    }
                 }
             }
         }
