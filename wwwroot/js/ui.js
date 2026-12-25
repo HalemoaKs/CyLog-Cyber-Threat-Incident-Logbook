@@ -166,6 +166,71 @@ export function card(title, ...kids) {
 }
 
 const AVATAR_COLORS = ["#2563eb", "#0891b2", "#059669", "#7c3aed", "#d97706", "#db2777", "#4f46e5", "#0f766e"];
+const AVATAR_FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+const AVATAR_VIEWBOX = 40;
+const AVATAR_CENTER = AVATAR_VIEWBOX / 2;
+const avatarMetricsCache = new Map();
+let avatarMeasureCtx = null;
+
+// Unified SVG avatar boilerplate: measures the exact glyph ink bounds of any initials
+// so every user profile badge is optically centered with identical proportions at every size.
+function measureAvatarInitials(initials) {
+  if (avatarMetricsCache.has(initials)) return avatarMetricsCache.get(initials);
+  let fontSize = 16;
+  let x = AVATAR_CENTER;
+  let y = AVATAR_CENTER + 5.75;
+
+  try {
+    if (!avatarMeasureCtx) {
+      const canvas = document.createElement("canvas");
+      avatarMeasureCtx = canvas.getContext("2d");
+    }
+    if (avatarMeasureCtx) {
+      const measure = (fs) => {
+        avatarMeasureCtx.font = "700 " + fs + "px " + AVATAR_FONT;
+        avatarMeasureCtx.textAlign = "center";
+        avatarMeasureCtx.textBaseline = "alphabetic";
+        return avatarMeasureCtx.measureText(initials);
+      };
+      let m = measure(fontSize);
+      const inkW = (m.actualBoundingBoxLeft || 0) + (m.actualBoundingBoxRight || 0);
+      if (inkW > 25) {
+        fontSize = +(fontSize * (25 / inkW)).toFixed(2);
+        m = measure(fontSize);
+      }
+      const ascent = m.actualBoundingBoxAscent;
+      const descent = m.actualBoundingBoxDescent || 0;
+      const left = m.actualBoundingBoxLeft;
+      const right = m.actualBoundingBoxRight;
+      if (ascent > 0 && right !== undefined && left !== undefined) {
+        x = +(AVATAR_CENTER - (right - left) / 2).toFixed(2);
+        y = +(AVATAR_CENTER + (ascent - descent) / 2).toFixed(2);
+      }
+    }
+  } catch (e) {
+    // Keep geometric fallback when canvas measurement is unavailable
+  }
+
+  const metrics = { fontSize, x, y };
+  avatarMetricsCache.set(initials, metrics);
+  return metrics;
+}
+
+function applyAvatarMetrics(textNode, initials) {
+  const { fontSize, x, y } = measureAvatarInitials(initials);
+  textNode.setAttribute("x", String(x));
+  textNode.setAttribute("y", String(y));
+  textNode.setAttribute("font-size", String(fontSize));
+}
+
+if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => {
+    avatarMetricsCache.clear();
+    document.querySelectorAll("svg.avatar-svg text[data-initials]").forEach((node) => {
+      applyAvatarMetrics(node, node.getAttribute("data-initials") || "");
+    });
+  });
+}
 
 export function avatar(name, size) {
   const text = String(name || "?").trim();
@@ -176,7 +241,34 @@ export function avatar(name, size) {
   let hash = 0;
   for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
   const bg = AVATAR_COLORS[hash % AVATAR_COLORS.length];
-  return el("span", { class: "avatar" + (size ? " " + size : ""), style: "background:" + bg, title: text }, el("span", null, initials));
+
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "avatar-svg");
+  svg.setAttribute("viewBox", "0 0 40 40");
+  svg.setAttribute("aria-hidden", "true");
+
+  const circle = document.createElementNS(SVG_NS, "circle");
+  circle.setAttribute("cx", String(AVATAR_CENTER));
+  circle.setAttribute("cy", String(AVATAR_CENTER));
+  circle.setAttribute("r", String(AVATAR_CENTER));
+  circle.setAttribute("fill", bg);
+
+  const label = document.createElementNS(SVG_NS, "text");
+  label.setAttribute("text-anchor", "middle");
+  label.setAttribute("fill", "#ffffff");
+  label.setAttribute("font-family", AVATAR_FONT);
+  label.setAttribute("font-weight", "700");
+  label.setAttribute("data-initials", initials);
+  label.textContent = initials;
+  applyAvatarMetrics(label, initials);
+
+  svg.append(circle, label);
+  return el("span", {
+    class: "avatar" + (size ? " " + size : ""),
+    title: text,
+    role: "img",
+    "aria-label": text
+  }, svg);
 }
 
 export function userChip(name, size) {
