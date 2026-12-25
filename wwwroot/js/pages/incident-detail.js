@@ -1,52 +1,42 @@
 import { api, list, loadUsers, nameOf, isStaff } from "../api.js";
-import { el, clear, field, select, card, badge, sevBadge, statusBadge, fmtDateTime, showError, toast, run, OUTCOMES } from "../ui.js";
-
-// [key, label, kind]  kind: user | time | incident
-const DETAIL_FIELDS = [
-  ["incident_date", "Incident date"],
-  ["type", "Type"],
-  ["reported_by", "Reported by", "user"],
-  ["assigned_to", "Assigned to", "user"],
-  ["phishing_label", "Phishing label"],
-  ["phishing_review", "Label review"],
-  ["resolution_outcome", "Resolution outcome"],
-  ["resolution_summary", "What happened"],
-  ["action_taken", "Action taken"],
-  ["root_cause", "Root cause"],
-  ["escalated_to", "Escalated to"],
-  ["duplicate_of", "Duplicate of", "incident"],
-  ["reporter_feedback", "Reporter feedback"],
-  ["closed_by", "Closed by", "user"],
-  ["closure_note", "Closure note"],
-  ["respond_by", "Respond by", "time"],
-  ["created_at", "Created", "time"],
-  ["updated_at", "Last updated", "time"],
-  ["closed_at", "Closed at", "time"]
-];
+import { el, clear, field, select, card, icon, avatar, userChip, badge, sevBadge, statusBadge, fmtDateTime, timeTag, alertBox, loadingState, emptyState, confirmModal, showError, toast, run, STATUSES, OUTCOMES } from "../ui.js";
 
 function textarea(value, placeholder) {
   return el("textarea", { placeholder: placeholder || "" }, value || "");
+}
+
+function lifecycleStepper(currentStatus) {
+  const idx = STATUSES.indexOf(currentStatus);
+  const steps = STATUSES.map((st, i) => {
+    const done = i < idx || (currentStatus === "Closed" && i === idx);
+    const current = i === idx && currentStatus !== "Closed";
+    return el("div", { class: "step" + (done ? " done" : "") + (current ? " current" : "") },
+      el("span", { class: "step-circle" }, done ? icon("check", 13) : String(i + 1)),
+      el("span", { class: "step-label" }, st));
+  });
+  return el("div", { class: "stepper", "aria-label": "Incident lifecycle progress" }, steps);
 }
 
 export async function incidentDetailPage(root, ctx) {
   const id = Number(ctx.params[0]);
   const me = ctx.me;
   const holder = el("div");
-  root.append(el("p", null, el("a", { href: "/incidents" }, "< Back to incidents")), holder);
+  root.append(holder);
 
   async function load() {
     clear(holder);
-    holder.append(el("p", { class: "loading" }, "Loading..."));
+    holder.append(loadingState("Loading incident #" + id + "..."));
 
     let inc;
     let users;
     try {
       [inc, users] = await Promise.all([
         api("GET", "/api/incidents/" + id),
-        isStaff(me.role) ? loadUsers() : Promise.resolve([])
+        isStaff(me.role) ? loadUsers().catch(() => []) : Promise.resolve([])
       ]);
     } catch (err) {
       clear(holder);
+      holder.append(el("p", null, el("a", { class: "btn small", href: "/incidents" }, icon("arrowLeft", 14), "Back to incidents")));
       showError(holder, err);
       return;
     }
@@ -63,106 +53,207 @@ export async function incidentDetailPage(root, ctx) {
     const own = Number(inc.reported_by) === Number(me.user_id);
     const overdue = inc.status === "Open" && inc.respond_by && new Date(inc.respond_by) < new Date();
 
-    // ----- header -----
-    holder.append(el("div", { class: "header-row" },
-      el("h1", null, "Incident #" + inc.incident_id),
-      sevBadge(inc.severity),
-      statusBadge(inc.status),
-      inc.phishing_label && inc.phishing_label !== "None" ? badge(inc.phishing_label, "b-phish") : null,
-      overdue ? badge("Overdue", "b-overdue") : null));
+    // ----- Header -----
+    holder.append(el("div", { class: "page-header" },
+      el("div", null,
+        el("div", { class: "header-row", style: "margin-bottom:.25rem" },
+          el("h1", null, "Incident #" + inc.incident_id),
+          sevBadge(inc.severity),
+          statusBadge(inc.status),
+          inc.phishing_label && inc.phishing_label !== "None" ? badge("Possible Phishing", "b-phish", "shield") : null,
+          overdue ? badge("Overdue", "b-overdue", "clock") : null),
+        el("p", { class: "page-subtitle", style: "margin:0" },
+          inc.type + " · Reported on " + inc.incident_date + (inc.created_at ? " · Created " + fmtDateTime(inc.created_at) : ""))),
+      el("div", { class: "header-actions" },
+        el("a", { class: "btn small", href: "/incidents" }, icon("arrowLeft", 14), "All incidents"))));
 
-    // ----- details -----
-    const dl = el("dl", { class: "details" });
-    dl.append(el("dt", null, "Description"), el("dd", null, inc.description));
-    for (const [key, label, kind] of DETAIL_FIELDS) {
-      const value = inc[key];
-      if (value === null || value === undefined || value === "") continue;
-      let shown = value;
-      if (kind === "user") shown = nameOf(users, value);
-      else if (kind === "time") shown = fmtDateTime(value);
-      else if (kind === "incident") shown = el("a", { href: "/incidents/" + value }, "#" + value);
-      dl.append(el("dt", null, label), el("dd", null, shown));
+    // ----- Visual Lifecycle Stepper -----
+    holder.append(lifecycleStepper(inc.status));
+
+    if (closed) {
+      holder.append(alertBox("info", el("strong", null, "Closed & read-only. "), "This incident has completed closure review and cannot be edited."));
     }
-    holder.append(card("Details", dl));
 
-    if (closed) holder.append(el("div", { class: "alert info" }, "Closed incidents are read-only."));
+    // ----- 2-Column Ticket Layout -----
+    const mainCol = el("div");
+    const sideCol = el("aside", { class: "ticket-sidebar" });
 
-    // ----- actions by role -----
-    if (staff && !closed) holder.append(assignmentCard(inc, users));
-    if (staff && !closed) holder.append(statusCard(inc, canWork));
-    if (staff && canWork && inc.status === "Investigating") holder.append(resolutionCard(inc));
-    if (admin && inc.status === "Resolved") holder.append(closureCard(inc));
-    if (own && inc.status === "Resolved") holder.append(feedbackCard(inc));
-    if (staff && inc.phishing_label === "Possible Phishing") holder.append(phishingCard(inc, closed));
+    // Main: Description & Optional Pasted Email
+    const descChildren = [el("div", { class: "description-box" }, inc.description)];
+    if (inc.email_text) {
+      descChildren.push(
+        el("h3", null, "Attached email text (sensitive data masked)"),
+        el("div", { class: "description-box", style: "font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.82rem" }, inc.email_text));
+    }
+    mainCol.append(el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("fileText", 16), "Incident report")),
+      descChildren));
 
-    // ----- timeline cards (staff only; the server refuses Reporters) -----
+    // Main: Reporter Fix Confirmation (FR-014)
+    if (own && inc.status === "Resolved") {
+      mainCol.append(feedbackCard(inc));
+    }
+
+    // Main: Resolution Summary (when already filled & Resolved or Closed)
+    if (inc.resolution_outcome && (inc.status === "Resolved" || inc.status === "Closed")) {
+      mainCol.append(resolutionSummaryCard(inc));
+    }
+
+    // Main: Active Resolution Editor (FR-006)
+    if (staff && canWork && inc.status === "Investigating") {
+      mainCol.append(resolutionCard(inc));
+    }
+
+    // Main: Administrator Closure Review (FR-013)
+    if (admin && inc.status === "Resolved") {
+      mainCol.append(closureCard(inc));
+    }
+
+    // Main: Tabbed Activity Hub (Notes / Checklist / Audit History) for staff
     if (staff) {
-      holder.append(checklistCard(inc, users, canWork));
-      holder.append(notesCard(inc, users, canWork));
-      holder.append(historyCard(inc, users));
+      mainCol.append(activityHub(inc, users, canWork));
     }
+
+    // Sidebar: Workflow Action Card
+    if (staff && !closed) {
+      sideCol.append(statusCard(inc, canWork));
+      sideCol.append(assignmentCard(inc, users));
+    }
+    if (staff && inc.phishing_label === "Possible Phishing") {
+      sideCol.append(phishingCard(inc, closed));
+    }
+    sideCol.append(metadataCard(inc, users));
+
+    holder.append(el("div", { class: "ticket-layout" }, mainCol, sideCol));
   }
 
-  // FR-004: PUT /api/incidents/{id}/assignment
+  function metadataCard(inc, users) {
+    const dl = el("dl", { class: "meta-list" });
+    const addRow = (label, value) => {
+      if (value === null || value === undefined || value === "") return;
+      dl.append(el("dt", null, label), el("dd", null, value));
+    };
+
+    addRow("Reported by", isStaff(me.role) ? userChip(nameOf(users, inc.reported_by)) : (Number(inc.reported_by) === Number(me.user_id) ? userChip(me.full_name) : "User #" + inc.reported_by));
+    addRow("Assigned to", isStaff(me.role) ? userChip(nameOf(users, inc.assigned_to)) : (inc.assigned_to ? "Responder #" + inc.assigned_to : el("span", { class: "muted" }, "Unassigned")));
+    addRow("Incident date", inc.incident_date);
+    if (inc.respond_by) addRow("Respond by", el("span", { title: fmtDateTime(inc.respond_by) }, fmtDateTime(inc.respond_by)));
+    if (inc.phishing_label && inc.phishing_label !== "None") {
+      addRow("Phishing review", badge(inc.phishing_review || "Unreviewed", "b-phish"));
+    }
+    if (inc.reporter_feedback && inc.reporter_feedback !== "Not asked") {
+      addRow("Reporter says", badge(inc.reporter_feedback, inc.reporter_feedback === "Fixed" ? "st-resolved" : "st-investigating"));
+    }
+    if (inc.closed_by) addRow("Closed by", isStaff(me.role) ? userChip(nameOf(users, inc.closed_by)) : "Admin #" + inc.closed_by);
+    if (inc.closure_note) addRow("Closure note", inc.closure_note);
+    if (inc.duplicate_of) addRow("Duplicate of", el("a", { class: "id-link", href: "/incidents/" + inc.duplicate_of }, "Incident #" + inc.duplicate_of));
+    if (inc.updated_at) addRow("Last updated", timeTag(inc.updated_at));
+    if (inc.closed_at) addRow("Closed", timeTag(inc.closed_at));
+
+    return el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("info", 16), "Details")),
+      dl);
+  }
+
+  function resolutionSummaryCard(inc) {
+    const dl = el("dl", { class: "meta-list" });
+    dl.append(el("dt", null, "Outcome"), el("dd", null, badge(inc.resolution_outcome, "st-resolved")));
+    if (inc.escalated_to) dl.append(el("dt", null, "Escalated to"), el("dd", null, inc.escalated_to));
+    if (inc.duplicate_of) dl.append(el("dt", null, "Duplicate of"), el("dd", null, el("a", { class: "id-link", href: "/incidents/" + inc.duplicate_of }, "#" + inc.duplicate_of)));
+    if (inc.resolution_summary) dl.append(el("dt", null, "What happened"), el("dd", { style: "white-space:pre-wrap" }, inc.resolution_summary));
+    if (inc.action_taken) dl.append(el("dt", null, "Action taken"), el("dd", { style: "white-space:pre-wrap" }, inc.action_taken));
+    if (inc.root_cause) dl.append(el("dt", null, "Root cause"), el("dd", { style: "white-space:pre-wrap" }, inc.root_cause));
+    return el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("checkCircle", 16), "Resolution record")),
+      dl);
+  }
+
+  // FR-004: Assignment card
   function assignmentCard(inc, users) {
     const responders = users.filter((u) => (u.role === "IT Staff" || u.role === "Administrator") && u.is_active !== false);
     const control = responders.length > 0
       ? select(responders.map((u) => ({ value: u.user_id, label: u.full_name + " (" + u.role + ")" })), { placeholder: "Choose a responder", value: inc.assigned_to })
       : el("input", { type: "number", min: "1", placeholder: "Responder user ID", value: inc.assigned_to });
-    const btn = el("button", { class: "btn primary", onclick: () => {
-      if (!control.value) {
-        toast("Choose a responder first.", "error");
-        return;
-      }
-      run(btn, () => api("PUT", "/api/incidents/" + inc.incident_id + "/assignment", { assigned_to: Number(control.value) }), "Responder saved.", load);
-    } }, "Save assignment");
-    return card("Assignment", el("div", { class: "inline" }, control, btn));
-  }
-
-  // FR-005: PATCH /api/incidents/{id}/status
-  function statusCard(inc, canWork) {
-    const box = card("Status");
-    if (!canWork) {
-      box.append(el("p", { class: "muted" }, "Only the assigned responder or an Administrator can change the status."));
-      return box;
-    }
-    if (inc.status === "Open") {
-      if (inc.assigned_to === null || inc.assigned_to === undefined) {
-        box.append(el("p", { class: "muted" }, "Assign a responder before changing the status."));
-      } else {
-        const btn = el("button", { class: "btn primary", onclick: () => run(btn,
-          () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating" }),
-          "Status is now Investigating.", load) }, "Start investigating");
-        box.append(btn);
-      }
-    } else if (inc.status === "Investigating") {
-      box.append(el("p", { class: "muted" }, "Fill in the resolution below to mark this incident Resolved."));
-    } else if (inc.status === "Resolved") {
-      // BR-3: back to Investigating needs a reason
-      const reason = el("input", { type: "text", placeholder: "Reason (required)" });
-      const btn = el("button", { class: "btn", onclick: () => {
-        if (!reason.value.trim()) {
-          toast("Enter a reason for returning the incident.", "error");
+    const btn = el("button", {
+      type: "button",
+      class: "btn primary small",
+      style: "width:100%",
+      onclick: () => {
+        if (!control.value) {
+          toast("Choose a responder first.", "error");
           return;
         }
-        run(btn, () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating", reason: reason.value.trim() }),
-          "Returned to Investigating.", load);
-      } }, "Return to Investigating");
-      box.append(el("p", { class: "muted" }, "The problem came back? Return it to Investigating with a reason."), el("div", { class: "inline" }, reason, btn));
+        run(btn, () => api("PUT", "/api/incidents/" + inc.incident_id + "/assignment", { assigned_to: Number(control.value) }), "Responder assigned.", load);
+      }
+    }, icon("userCheck", 14), "Save assignment");
+
+    return el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("userCheck", 16), "Responder")),
+      field("Assigned responder", control),
+      el("div", { class: "btn-row" }, btn));
+  }
+
+  // FR-005: Status workflow card
+  function statusCard(inc, canWork) {
+    const box = el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("activity", 16), "Next step")));
+
+    if (!canWork) {
+      box.append(el("p", { class: "muted small-text" }, "Only the assigned responder or an Administrator can move the status forward."));
+      return box;
+    }
+
+    if (inc.status === "Open") {
+      if (inc.assigned_to === null || inc.assigned_to === undefined) {
+        box.append(alertBox("warn", "Assign a responder below before starting investigation."));
+      } else {
+        const btn = el("button", {
+          type: "button",
+          class: "btn primary",
+          style: "width:100%",
+          onclick: () => run(btn,
+            () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating" }),
+            "Status moved to Investigating.", load)
+        }, icon("activity", 15), "Start investigating");
+        box.append(el("p", { class: "muted small-text" }, "Begin triage and unlock the resolution form."), btn);
+      }
+    } else if (inc.status === "Investigating") {
+      box.append(el("p", { class: "muted small-text" }, "Complete the Resolution section on the left to move this incident to Resolved."));
+    } else if (inc.status === "Resolved") {
+      const btn = el("button", {
+        type: "button",
+        class: "btn danger-outline small",
+        style: "width:100%",
+        onclick: async () => {
+          const reason = await confirmModal({
+            title: "Return to Investigating?",
+            message: "Use this if the issue came back or needs more investigation.",
+            confirmText: "Return incident",
+            confirmKind: "danger",
+            requireInput: true,
+            inputLabel: "Reason (required)",
+            inputPlaceholder: "Explain why this incident is being reopened..."
+          });
+          if (!reason) return;
+          await run(btn, () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating", reason: reason }),
+            "Returned to Investigating.", load);
+        }
+      }, "Return to Investigating");
+      box.append(el("p", { class: "muted small-text" }, "Waiting for Administrator closure review. If the problem returns, send it back to Investigating."), btn);
     }
     return box;
   }
 
-  // FR-006: PUT /api/incidents/{id}/resolution, then PATCH status Resolved
+  // FR-006: Resolution editor
   function resolutionCard(inc) {
     const outcome = select(OUTCOMES, { placeholder: "Choose an outcome", value: inc.resolution_outcome });
-    const summary = textarea(inc.resolution_summary, "What happened");
-    const action = textarea(inc.action_taken, "Action taken");
-    const cause = textarea(inc.root_cause, "Root cause");
-    const escalated = el("input", { type: "text", value: inc.escalated_to });
-    const duplicate = el("input", { type: "number", min: "1", value: inc.duplicate_of });
-    const escalatedField = field("Escalated to", escalated, "Who it was handed to (vendor, internet provider, authority)");
-    const duplicateField = field("Duplicate of incident ID", duplicate);
+    const summary = textarea(inc.resolution_summary, "Briefly summarize what happened");
+    const action = textarea(inc.action_taken, "Describe the steps taken to contain or fix it");
+    const cause = textarea(inc.root_cause, "Identify the underlying root cause");
+    const escalated = el("input", { type: "text", value: inc.escalated_to, placeholder: "e.g., ISP, software vendor, or authority" });
+    const duplicate = el("input", { type: "number", min: "1", value: inc.duplicate_of, placeholder: "Existing incident ID" });
+    const escalatedField = field("Escalated to", escalated, "Who it was handed to (required for Escalated)");
+    const duplicateField = field("Duplicate of incident ID", duplicate, "Required when outcome is Duplicate");
 
     function toggle() {
       escalatedField.hidden = outcome.value !== "Escalated";
@@ -194,194 +285,267 @@ export async function incidentDetailPage(root, ctx) {
     }
 
     const url = "/api/incidents/" + inc.incident_id;
-    const saveBtn = el("button", { class: "btn", onclick: () => run(saveBtn,
-      () => api("PUT", url + "/resolution", payload(false)), "Resolution saved.", load) }, "Save resolution only");
-    const resolveBtn = el("button", { class: "btn primary", onclick: () => run(resolveBtn, async () => {
-      await api("PUT", url + "/resolution", payload(true));
-      await api("PATCH", url + "/status", { status: "Resolved" });
-    }, "Marked Resolved. It now waits for closure review.", load) }, "Save and mark Resolved");
+    const saveBtn = el("button", {
+      type: "button",
+      class: "btn",
+      onclick: () => run(saveBtn, () => api("PUT", url + "/resolution", payload(false)), "Resolution draft saved.", load)
+    }, "Save draft");
 
-    return card("Resolution",
-      field("Outcome", outcome),
+    const resolveBtn = el("button", {
+      type: "button",
+      class: "btn primary",
+      onclick: () => run(resolveBtn, async () => {
+        await api("PUT", url + "/resolution", payload(true));
+        await api("PATCH", url + "/status", { status: "Resolved" });
+      }, "Marked Resolved. Waiting for closure review.", load)
+    }, icon("checkCircle", 15), "Save & mark Resolved");
+
+    return el("section", { class: "card" },
+      el("div", { class: "card-header" }, el("h2", null, icon("checkCircle", 16), "Record resolution")),
+      field("Resolution outcome", outcome),
+      escalatedField,
+      duplicateField,
       field("What happened", summary),
       field("Action taken", action),
       field("Root cause", cause),
-      escalatedField,
-      duplicateField,
-      el("div", { class: "btn-row" }, saveBtn, resolveBtn));
+      el("div", { class: "btn-row" }, resolveBtn, saveBtn));
   }
 
-  // FR-013: POST /api/incidents/{id}/closure-review
+  // FR-013: Administrator closure review
   function closureCard(inc) {
     const url = "/api/incidents/" + inc.incident_id + "/closure-review";
-    const note = textarea("", "Closure note (needed if you closed your own incident)");
-    const reason = el("input", { type: "text", placeholder: "Reason for returning (required)" });
-    const approve = el("button", { class: "btn primary", onclick: () => run(approve,
-      () => api("POST", url, { decision: "approve", closure_note: note.value.trim() }), "Incident closed.", load) }, "Approve and close");
-    const back = el("button", { class: "btn danger", onclick: () => {
-      if (!reason.value.trim()) {
-        toast("Enter a reason for returning the incident.", "error");
-        return;
-      }
-      run(back, () => api("POST", url, { decision: "return", reason: reason.value.trim() }), "Returned to Investigating.", load);
-    } }, "Return to Investigating");
+    const note = textarea("", "Optional review note (required if self-closing your own resolved incident)");
 
-    return card("Closure review",
-      el("p", { class: "muted" }, "Reporter feedback: " + (inc.reporter_feedback || "Not asked") + ". Fixed, Mitigated and Escalated need the reporter to confirm (or 3 days without an answer)."),
+    const approveBtn = el("button", {
+      type: "button",
+      class: "btn primary",
+      onclick: async () => {
+        const ok = await confirmModal({
+          title: "Approve closure?",
+          message: "Closed incidents become permanently read-only and recorded under your account.",
+          confirmText: "Approve & close",
+          confirmKind: "primary"
+        });
+        if (!ok) return;
+        await run(approveBtn, () => api("POST", url, { decision: "approve", closure_note: note.value.trim() }), "Incident closed.", load);
+      }
+    }, icon("lock", 14), "Approve & close");
+
+    const returnBtn = el("button", {
+      type: "button",
+      class: "btn danger-outline",
+      onclick: async () => {
+        const reason = await confirmModal({
+          title: "Return to Investigating?",
+          message: "Send this incident back to the responder with clear feedback on what is missing.",
+          confirmText: "Return incident",
+          confirmKind: "danger",
+          requireInput: true,
+          inputLabel: "Reason for returning (required)",
+          inputPlaceholder: "e.g., Root cause needs more detail..."
+        });
+        if (!reason) return;
+        await run(returnBtn, () => api("POST", url, { decision: "return", reason: reason }), "Returned to Investigating.", load);
+      }
+    }, "Return to Investigating");
+
+    return el("section", { class: "card", style: "border-color:var(--brand-border)" },
+      el("div", { class: "card-header" }, el("h2", null, icon("lock", 16), "Administrator closure review")),
+      alertBox("info",
+        el("strong", null, "Reporter feedback: " + (inc.reporter_feedback || "Not asked") + ". "),
+        "Fixed, Mitigated, and Escalated incidents require reporter confirmation (or 3 days without a response) before closing."),
       field("Closure note", note),
-      el("div", { class: "btn-row" }, approve),
-      el("h3", null, "Or send it back"),
-      el("div", { class: "inline" }, reason, back));
+      el("div", { class: "btn-row" }, approveBtn, returnBtn));
   }
 
-  // FR-014: POST /api/incidents/{id}/feedback
+  // FR-014: Reporter fix confirmation
   function feedbackCard(inc) {
     const answered = inc.reporter_feedback === "Fixed" || inc.reporter_feedback === "Not fixed";
     if (answered) {
-      return card("Is the problem fixed?", el("p", null, "You answered: " + inc.reporter_feedback + "."));
+      return alertBox("ok", el("strong", null, "Feedback recorded: "), "You answered \"" + inc.reporter_feedback + "\". Thank you.");
     }
-    const comment = textarea("", "Comment (optional)");
-    const radios = ["Fixed", "Not fixed"].map((value) => el("label", null, el("input", { type: "radio", name: "answer", value: value }), value));
-    const btn = el("button", { class: "btn primary", onclick: () => {
-      const picked = radios.map((r) => r.querySelector("input")).find((i) => i.checked);
-      if (!picked) {
-        toast("Choose Fixed or Not fixed.", "error");
-        return;
+    const comment = textarea("", "Optional comment (especially helpful if the issue is still happening)");
+    const radios = ["Fixed", "Not fixed"].map((value) =>
+      el("label", { class: "radio-card" }, el("input", { type: "radio", name: "answer", value: value }), el("span", null, value)));
+
+    const btn = el("button", {
+      type: "button",
+      class: "btn primary",
+      onclick: () => {
+        const picked = radios.map((r) => r.querySelector("input")).find((i) => i.checked);
+        if (!picked) {
+          toast("Choose Fixed or Not fixed.", "error");
+          return;
+        }
+        run(btn, () => api("POST", "/api/incidents/" + inc.incident_id + "/feedback", { answer: picked.value, comment: comment.value.trim() }),
+          "Thank you for your confirmation.", load);
       }
-      run(btn, () => api("POST", "/api/incidents/" + inc.incident_id + "/feedback", { answer: picked.value, comment: comment.value.trim() }),
-        "Thank you for your answer.", load);
-    } }, "Send answer");
-    return card("Is the problem fixed?",
-      el("p", { class: "muted" }, "IT marked this Resolved. Please tell us if the problem is gone."),
+    }, icon("check", 15), "Submit confirmation");
+
+    return el("section", { class: "card", style: "border-color:var(--ok-border)" },
+      el("div", { class: "card-header" }, el("h2", null, icon("checkCircle", 16), "Is your problem fixed?")),
+      el("p", { class: "muted small-text" }, "IT marked this incident Resolved. Confirm whether the issue is resolved; choosing \"Not fixed\" automatically reopens it for IT."),
       el("div", { class: "radio-row" }, radios),
-      field("Comment", comment),
+      field("Comment (optional)", comment),
       el("div", { class: "btn-row" }, btn));
   }
 
-  // FR-015: PATCH /api/incidents/{id}/phishing-review
+  // FR-015: Possible Phishing review card
   function phishingCard(inc, closed) {
-    const box = card("Possible Phishing label",
-      el("p", null, "Review status: ", inc.phishing_review || "Unreviewed"),
-      el("p", { class: "muted small-text" }, "The ticket and its history are not affected by this review."));
+    const box = el("section", { class: "card", style: "border-color:var(--purple-border)" },
+      el("div", { class: "card-header" },
+        el("h2", null, icon("shield", 16), "Phishing review"),
+        badge(inc.phishing_review || "Unreviewed", "b-phish")),
+      el("p", { class: "muted small-text" }, "Confirm or dismiss the automated Possible Phishing flag. The ticket and its audit history remain intact."));
     if (closed) return box;
+
     const send = (review) => api("PATCH", "/api/incidents/" + inc.incident_id + "/phishing-review", { review: review });
-    const confirmBtn = el("button", { class: "btn primary", onclick: () => run(confirmBtn, () => send("Confirmed"), "Label confirmed.", load) }, "Confirm label");
-    const dismissBtn = el("button", { class: "btn", onclick: () => run(dismissBtn, () => send("Dismissed"), "Label dismissed.", load) }, "Dismiss label");
+    const confirmBtn = el("button", { type: "button", class: "btn primary small", onclick: () => run(confirmBtn, () => send("Confirmed"), "Phishing label confirmed.", load) }, "Confirm");
+    const dismissBtn = el("button", { type: "button", class: "btn small", onclick: () => run(dismissBtn, () => send("Dismissed"), "Phishing label dismissed.", load) }, "Dismiss");
     box.append(el("div", { class: "btn-row" }, confirmBtn, dismissBtn));
     return box;
   }
 
-  // FR-017: GET + PATCH /api/incidents/{id}/checklist
-  function checklistCard(inc, users, canTick) {
-    const body = el("div", null, el("p", { class: "loading" }, "Loading..."));
-    const box = card("Response checklist", body);
+  // Tabbed Activity Hub (Notes | Response Checklist | Audit History)
+  function activityHub(inc, users, canWork) {
+    const notesPane = el("div");
+    const checkPane = el("div", { hidden: true });
+    const histPane = el("div", { hidden: true });
 
-    async function loadChecklist() {
-      try {
-        const data = await api("GET", "/api/incidents/" + inc.incident_id + "/checklist");
-        clear(body);
-        const items = list(data);
-        const progress = {
-          done: data.completed !== undefined ? data.completed : items.filter((i) => i.is_done).length,
-          total: data.total !== undefined ? data.total : items.length
-        };
-        if (items.length === 0) {
-          body.append(el("p", { class: "muted" }, "The checklist is created when a responder is assigned."));
-          return;
-        }
-        const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
-        body.append(el("p", null, progress.done + " of " + progress.total + " steps done"),
-          el("div", { class: "progress" }, el("div", { style: "width:" + pct + "%" })));
+    const tabNotes = el("button", { type: "button", class: "tab-btn active", onclick: () => switchTab("notes") }, icon("messageSquare", 14), "Notes");
+    const tabCheck = el("button", { type: "button", class: "tab-btn", onclick: () => switchTab("check") }, icon("clipboardCheck", 14), "Checklist");
+    const tabHist = el("button", { type: "button", class: "tab-btn", onclick: () => switchTab("hist") }, icon("history", 14), "Audit history");
 
-        const ul = el("ul", { class: "checklist" });
-        for (const item of items) {
-          const box2 = el("input", { type: "checkbox", checked: item.is_done, disabled: !canTick, onchange: async (e) => {
+    function switchTab(name) {
+      tabNotes.classList.toggle("active", name === "notes");
+      tabCheck.classList.toggle("active", name === "check");
+      tabHist.classList.toggle("active", name === "hist");
+      notesPane.hidden = name !== "notes";
+      checkPane.hidden = name !== "check";
+      histPane.hidden = name !== "hist";
+    }
+
+    loadNotesInto(notesPane, inc, users, canWork);
+    loadChecklistInto(checkPane, inc, users, canWork);
+    loadHistoryInto(histPane, inc, users);
+
+    return el("section", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h2", null, "Activity & documentation"),
+        el("div", { class: "tabs", role: "tablist" }, tabNotes, tabCheck, tabHist)),
+      notesPane,
+      checkPane,
+      histPane);
+  }
+
+  async function loadNotesInto(pane, inc, users, canAdd) {
+    pane.replaceChildren(loadingState("Loading notes..."));
+    const url = "/api/incidents/" + inc.incident_id + "/notes";
+    try {
+      const notes = list(await api("GET", url));
+      pane.replaceChildren();
+      if (notes.length === 0) {
+        pane.append(emptyState({ iconName: "messageSquare", title: "No investigation notes yet", text: "Notes form a permanent timeline of actions taken during investigation." }));
+      } else {
+        pane.append(el("ul", { class: "timeline" }, notes.map((n) => {
+          const authorName = nameOf(users, n.author_id);
+          return el("li", null,
+            avatar(authorName, "sm"),
+            el("div", { class: "timeline-content" },
+              el("div", { class: "meta" }, el("strong", { style: "color:var(--text)" }, authorName), timeTag(n.created_at)),
+              el("div", { class: "text" }, n.note_text)));
+        })));
+      }
+      if (canAdd) {
+        const text = textarea("", "Add an investigation note (permanent once saved)...");
+        const btn = el("button", {
+          type: "button",
+          class: "btn primary small",
+          onclick: () => {
+            if (!text.value.trim()) { toast("Write a note first.", "error"); return; }
+            run(btn, () => api("POST", url, { note_text: text.value.trim() }), "Note added.", () => loadNotesInto(pane, inc, users, canAdd));
+          }
+        }, icon("plus", 14), "Add note");
+        pane.append(el("div", { style: "margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)" },
+          field("New note", text),
+          el("div", { class: "btn-row" }, btn)));
+      }
+    } catch (err) {
+      pane.replaceChildren();
+      showError(pane, err);
+    }
+  }
+
+  async function loadChecklistInto(pane, inc, users, canTick) {
+    pane.replaceChildren(loadingState("Loading checklist..."));
+    try {
+      const data = await api("GET", "/api/incidents/" + inc.incident_id + "/checklist");
+      pane.replaceChildren();
+      const items = list(data);
+      const doneCount = data.completed !== undefined ? data.completed : items.filter((i) => i.is_done).length;
+      const totalCount = data.total !== undefined ? data.total : items.length;
+      if (items.length === 0) {
+        pane.append(emptyState({ iconName: "clipboardCheck", title: "No checklist generated yet", text: "A guided response checklist for " + inc.type + " is created automatically when a responder is assigned." }));
+        return;
+      }
+      const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+      pane.append(
+        el("div", { style: "display:flex;justify-content:space-between;font-size:.84rem;font-weight:500" },
+          el("span", null, doneCount + " of " + totalCount + " steps completed"),
+          el("span", { class: "muted" }, pct + "%")),
+        el("div", { class: "progress" }, el("div", { style: "width:" + pct + "%" })));
+
+      const ul = el("ul", { class: "checklist" });
+      for (const item of items) {
+        const box = el("input", {
+          type: "checkbox",
+          checked: item.is_done,
+          disabled: !canTick,
+          onchange: async (e) => {
             const wanted = e.target.checked;
             try {
               await api("PATCH", "/api/incidents/" + inc.incident_id + "/checklist/" + item.item_id, { is_done: wanted });
-              await loadChecklist();
+              await loadChecklistInto(pane, inc, users, canTick);
             } catch (err) {
               e.target.checked = !wanted;
               toast(err.message, "error");
             }
-          } });
-          const meta = item.is_done
-            ? el("span", { class: "meta" }, "Done by " + nameOf(users, item.done_by) + " on " + fmtDateTime(item.done_at))
-            : null;
-          ul.append(el("li", null, el("label", null, box2, el("span", { class: item.is_done ? "done-text" : "" }, item.step_text)), meta));
-        }
-        body.append(ul);
-        if (!canTick) body.append(el("p", { class: "muted small-text" }, "Only the assigned responder or an Administrator can tick steps."));
-      } catch (err) {
-        clear(body);
-        showError(body, err);
-      }
-    }
-    loadChecklist();
-    return box;
-  }
-
-  // FR-016: GET + POST /api/incidents/{id}/notes
-  function notesCard(inc, users, canAdd) {
-    const body = el("div", null, el("p", { class: "loading" }, "Loading..."));
-    const box = card("Investigation notes", body);
-    const url = "/api/incidents/" + inc.incident_id + "/notes";
-
-    async function loadNotes() {
-      clear(body);
-      try {
-        const notes = list(await api("GET", url));
-        if (notes.length === 0) body.append(el("p", { class: "muted" }, "No notes yet."));
-        else {
-          body.append(el("ul", { class: "timeline" }, notes.map((n) => el("li", null,
-            el("div", { class: "meta" }, nameOf(users, n.author_id) + " - " + fmtDateTime(n.created_at)),
-            el("div", { class: "text" }, n.note_text)))));
-        }
-      } catch (err) {
-        showError(body, err);
-        return;
-      }
-
-      if (canAdd) {
-        const text = textarea("", "Write a note. Notes cannot be edited after saving.");
-        const btn = el("button", { class: "btn primary", onclick: () => {
-          if (!text.value.trim()) {
-            toast("Write a note first.", "error");
-            return;
           }
-          run(btn, () => api("POST", url, { note_text: text.value.trim() }), "Note added.", loadNotes);
-        } }, "Add note");
-        body.append(field("New note", text), el("div", { class: "btn-row" }, btn));
+        });
+        const meta = item.is_done
+          ? el("span", { class: "meta" }, "Completed by " + nameOf(users, item.done_by) + " · " + fmtDateTime(item.done_at))
+          : null;
+        ul.append(el("li", null, el("label", null, box, el("span", { class: item.is_done ? "done-text" : "" }, item.step_text)), meta));
       }
+      pane.append(ul);
+      if (!canTick) pane.append(el("p", { class: "muted small-text", style: "margin-top:.75rem" }, "Only the assigned responder or an Administrator can tick steps."));
+    } catch (err) {
+      pane.replaceChildren();
+      showError(pane, err);
     }
-    loadNotes();
-    return box;
   }
 
-  // FR-007: GET /api/incidents/{id}/history
-  function historyCard(inc, users) {
-    const body = el("div", null, el("p", { class: "loading" }, "Loading..."));
-    const box = card("Change history", body);
-    api("GET", "/api/incidents/" + inc.incident_id + "/history").then((data) => {
-      clear(body);
-      const rows = list(data);
+  async function loadHistoryInto(pane, inc, users) {
+    pane.replaceChildren(loadingState("Loading audit history..."));
+    try {
+      const rows = list(await api("GET", "/api/incidents/" + inc.incident_id + "/history"));
+      pane.replaceChildren();
       if (rows.length === 0) {
-        body.append(el("p", { class: "muted" }, "No changes recorded yet."));
+        pane.append(emptyState({ iconName: "history", title: "No changes recorded yet", text: "Every status transition, assignment, and review is logged here permanently." }));
         return;
       }
-      body.append(el("div", { class: "table-wrap" }, el("table", null,
-        el("thead", null, el("tr", null, el("th", null, "When"), el("th", null, "Who"), el("th", null, "Field"), el("th", null, "From"), el("th", null, "To"))),
+      pane.append(el("div", { class: "table-wrap" }, el("table", null,
+        el("thead", null, el("tr", null, el("th", null, "When"), el("th", null, "Actor"), el("th", null, "Field"), el("th", null, "Before"), el("th", null, "After"))),
         el("tbody", null, rows.map((r) => el("tr", null,
-          el("td", null, fmtDateTime(r.changed_at)),
-          el("td", null, r.changed_by === null || r.changed_by === undefined ? "System" : nameOf(users, r.changed_by)),
-          el("td", null, r.field_changed),
-          el("td", null, r.old_value === null || r.old_value === undefined ? "-" : r.old_value),
-          el("td", null, r.new_value === null || r.new_value === undefined ? "-" : r.new_value)))))));
-    }).catch((err) => {
-      clear(body);
-      showError(body, err);
-    });
-    return box;
+          el("td", { style: "white-space:nowrap" }, timeTag(r.changed_at)),
+          el("td", null, r.changed_by === null || r.changed_by === undefined ? badge("System") : userChip(nameOf(users, r.changed_by))),
+          el("td", { style: "font-weight:500" }, r.field_changed),
+          el("td", { class: "muted" }, r.old_value === null || r.old_value === undefined ? "—" : r.old_value),
+          el("td", null, r.new_value === null || r.new_value === undefined ? "—" : r.new_value)))))));
+    } catch (err) {
+      pane.replaceChildren();
+      showError(pane, err);
+    }
   }
 
   await load();

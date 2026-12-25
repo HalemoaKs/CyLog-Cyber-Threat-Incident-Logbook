@@ -1,8 +1,13 @@
 import { api } from "../api.js";
-import { el, card, showError, run, SEVERITIES } from "../ui.js";
+import { el, card, icon, sevBadge, alertBox, loadingState, showError, run, SEVERITIES } from "../ui.js";
 
-// FR-019: GET /api/settings/response-targets (IT Staff, Administrator) and PUT (Administrator)
-// The reply may be an array, { items: [...] }, or { Low: 72, ... }; the same shape is sent back on save.
+const DEFAULTS_DESC = {
+  Critical: "Default: 1 hour — Active breaches or major outages",
+  High: "Default: 4 hours — Compromised accounts or targeted threats",
+  Medium: "Default: 24 hours (1 business day) — Suspicious emails or alerts",
+  Low: "Default: 72 hours (3 business days) — Minor policy or hygiene issues"
+};
+
 function normalize(data) {
   if (Array.isArray(data)) return { rows: data, wrap: null };
   if (data && typeof data === "object") {
@@ -17,11 +22,16 @@ function normalize(data) {
 
 export async function settingsPage(root, ctx) {
   const admin = ctx.me.role === "Administrator";
-  root.append(el("h1", null, "Response targets"));
-  root.append(el("p", { class: "muted" },
-    "How many hours an incident may stay Open before work must start. Past the target it is marked Overdue. Defaults: Critical 1, High 4, Medium 24 (1 business day), Low 72 (3 business days)."));
+  root.append(el("div", { class: "page-header" },
+    el("div", null,
+      el("h1", null, "Response targets"),
+      el("p", { class: "page-subtitle" }, "Configure how many hours an Open incident can wait before work must start. Past this target, incidents are marked Overdue."))));
 
-  const holder = el("div", null, el("p", { class: "loading" }, "Loading..."));
+  if (!admin) {
+    root.append(alertBox("info", "Read-only view. Only an Administrator can change response targets."));
+  }
+
+  const holder = el("div", null, loadingState("Loading response targets..."));
   root.append(holder);
 
   let parsed;
@@ -36,32 +46,39 @@ export async function settingsPage(root, ctx) {
 
   const order = (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity);
   const rows = parsed.rows.slice().sort(order);
+
   const inputs = rows.map((r) => ({
     severity: r.severity,
-    input: el("input", { type: "number", min: "1", value: r.hours_to_start, disabled: !admin })
+    input: el("input", { type: "number", min: "1", value: r.hours_to_start, disabled: !admin, "aria-label": r.severity + " hours to start" })
   }));
 
-  const table = el("table", null,
-    el("thead", null, el("tr", null, el("th", null, "Severity"), el("th", null, "Hours to start work"))),
-    el("tbody", null, inputs.map((r) => el("tr", null, el("td", null, r.severity), el("td", null, r.input)))));
-  const box = card(null, el("div", { class: "table-wrap" }, table));
+  const slaGrid = el("div", { class: "sla-grid" },
+    inputs.map((r) => el("div", { class: "sla-card" },
+      el("div", null, sevBadge(r.severity)),
+      el("div", { class: "sla-input-row" }, r.input, el("span", { class: "muted small-text" }, "hours")),
+      el("div", { class: "muted small-text" }, DEFAULTS_DESC[r.severity] || ""))));
+
+  const box = card("Time-to-start targets by severity", slaGrid);
 
   if (admin) {
-    const btn = el("button", { class: "btn primary", onclick: () => run(btn, async () => {
-      const list = inputs.map((r) => {
-        const hours = Number(r.input.value);
-        if (!Number.isInteger(hours) || hours < 1) throw new Error("Hours must be a whole number of 1 or more.");
-        return { severity: r.severity, hours_to_start: hours };
-      });
-      let payload;
-      if (parsed.wrap === null) payload = list;
-      else if (parsed.wrap === "__map") payload = Object.fromEntries(list.map((r) => [r.severity, r.hours_to_start]));
-      else payload = { [parsed.wrap]: list };
-      await api("PUT", "/api/settings/response-targets", payload);
-    }, "Response targets saved.") }, "Save targets");
-    box.append(el("div", { class: "btn-row" }, btn));
-  } else {
-    box.append(el("p", { class: "muted small-text" }, "Only an Administrator can change the targets."));
+    const saveBtn = el("button", {
+      type: "button",
+      class: "btn primary",
+      onclick: () => run(saveBtn, async () => {
+        const listData = inputs.map((r) => {
+          const hours = Number(r.input.value);
+          if (!Number.isInteger(hours) || hours < 1) throw new Error("Hours for " + r.severity + " must be a whole number of 1 or more.");
+          return { severity: r.severity, hours_to_start: hours };
+        });
+        let payload;
+        if (parsed.wrap === null) payload = listData;
+        else if (parsed.wrap === "__map") payload = Object.fromEntries(listData.map((r) => [r.severity, r.hours_to_start]));
+        else payload = { [parsed.wrap]: listData };
+        await api("PUT", "/api/settings/response-targets", payload);
+      }, "Response targets saved.")
+    }, icon("check", 15), "Save targets");
+    box.append(el("div", { class: "btn-row", style: "margin-top:1.15rem" }, saveBtn));
   }
+
   holder.append(box);
 }
