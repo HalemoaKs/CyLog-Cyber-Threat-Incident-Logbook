@@ -466,7 +466,7 @@ export async function incidentDetailPage(root, ctx) {
             run(btn, () => api("POST", url, { note_text: text.value.trim() }), "Note added.", () => loadNotesInto(pane, inc, users, canAdd));
           }
         }, icon("plus", 14), "Add note");
-        pane.append(el("div", { style: "margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)" },
+        pane.append(el("div", { style: (notes.length === 0 ? "margin-top:1rem;" : "") + "padding-top:1rem;border-top:1px solid var(--border)" },
           field("New note", text),
           el("div", { class: "btn-row" }, btn)));
       }
