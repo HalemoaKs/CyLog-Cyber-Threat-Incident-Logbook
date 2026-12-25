@@ -8,17 +8,17 @@ CyLog connects to a shared PostgreSQL database hosted on **Supabase** via EF Cor
 
 ### One-time setup per developer
 
-1. Pull the latest branch and open a terminal inside the repository root.
-2. Save the shared Supabase **Session pooler** connection string (`postgresql://...`) to your local `.NET User Secrets`:
-   ```powershell
-   dotnet user-secrets set "ConnectionStrings:DefaultConnection" 'PASTE_SHARED_SUPABASE_SESSION_POOLER_URL_HERE'
-   ```
-   *(Ask a teammate for the shared Session pooler URL via private chat. Keep the single quotes `'...'` so PowerShell does not alter special characters.)*
-3. Run the application:
-   ```powershell
-   dotnet run
-   ```
-   On startup, `Program.cs` automatically applies any pending EF Core migrations and seeds sample accounts/incidents in Development when the database is empty.
+Open PowerShell and run the commands below (replace the folder path if you cloned the repo somewhere else, and replace the placeholder URL with the shared Supabase **Session pooler** URL from your team chat—keep the single quotes `'...'` so PowerShell does not alter special characters):
+
+```powershell
+cd "path\to\CyLog-Cyber-Threat-Incident-Logbook"
+git fetch origin
+git checkout feature/database-integration
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" 'PASTE_SHARED_SUPABASE_SESSION_POOLER_URL_HERE'
+dotnet run
+```
+
+On startup, `Program.cs` automatically applies any pending EF Core migrations and seeds sample accounts/incidents in Development when the database is empty.
 
 ## Seeded Development Accounts
 
