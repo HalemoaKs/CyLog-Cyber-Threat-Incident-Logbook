@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Net.Http.Json;
 using CyLog.Data;
@@ -21,6 +22,38 @@ public class CookieApiTests
     private int _notificationId;
     private int _reporterId;
 
+    private readonly DenialLog _log = new();
+
+    private sealed class DenialLog : ILoggerProvider, ILogger
+    {
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Entries = new();
+        public ILogger CreateLogger(string categoryName) => this;
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => level == LogLevel.Warning;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (id.Name == "AccessDenied") Entries.Enqueue(formatter(state, ex));
+        }
+    }
+
+    [Test]
+    public async Task RestrictedPagesAndClosureLogDenialsWithoutRequestContent()
+    {
+        _log.Entries.Clear();
+        using var page = await _reporter.GetAsync("/users?private=hidden-token");
+        Assert.That(page.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        using var closure = await _staff.PostAsJsonAsync("/api/incidents/1/closure-review",
+            new { decision = "approve", closure_note = "hidden-token" });
+        Assert.That(closure.StatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        var events = _log.Entries.ToArray();
+        Assert.That(events, Has.Length.EqualTo(2));
+        Assert.That(events[0], Does.Contain($"user {_reporterId} on GET users"));
+        Assert.That(events[1], Does.Contain("closure-review").And.Contain("resource 1"));
+        Assert.That(string.Join(" ", events), Does.Not.Contain("hidden-token"));
+    }
+
     [OneTimeSetUp]
     public async Task Start()
     {
@@ -28,7 +61,8 @@ public class CookieApiTests
         var file = Path.Combine(_directory.FullName, "test.db");
         _app = Program.BuildApp(["--environment=Testing", "--urls=http://127.0.0.1:0",
             $"--ConnectionStrings:DefaultConnection=Data Source={file};Pooling=False",
-            "--Logging:LogLevel:Default=Error", "--Smtp:Host="]);
+            "--Logging:LogLevel:Default=Warning", "--Smtp:Host="]);
+        _app.Services.GetRequiredService<ILoggerFactory>().AddProvider(_log);
         await _app.StartAsync();
         using var scope = _app.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

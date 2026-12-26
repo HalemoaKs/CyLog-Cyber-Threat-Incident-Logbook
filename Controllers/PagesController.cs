@@ -5,8 +5,20 @@ namespace CyLog.Controllers;
 // Serves the Razor views in Views/Pages. Each page then loads its data
 // from the /api endpoints with JavaScript (wwwroot/js). The real access
 // checks (401/403) are done by the API controllers on the server.
-public class PagesController : Controller
+public class PagesController(CyLog.Services.CurrentUserService users) : Controller
 {
+    // Preserve the Razor shell so the client can show its normal denial screen.
+    private IActionResult RestrictedPage(bool adminOnly = false)
+    {
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            var role = users.GetCurrentUser(User)?.Role;
+            if (role != "Administrator" && (adminOnly || role != "IT Staff"))
+                Response.StatusCode = StatusCodes.Status403Forbidden;
+        }
+        return View();
+    }
+
     [HttpGet("/")]
     public IActionResult Home()
     {
@@ -22,7 +34,7 @@ public class PagesController : Controller
     [HttpGet("/dashboard")]
     public IActionResult Dashboard()
     {
-        return View();
+        return RestrictedPage();
     }
 
     [HttpGet("/incidents")]
@@ -58,12 +70,12 @@ public class PagesController : Controller
     [HttpGet("/users")]
     public IActionResult Users()
     {
-        return View();
+        return RestrictedPage(adminOnly: true);
     }
 
     [HttpGet("/settings")]
     public IActionResult Settings()
     {
-        return View();
+        return RestrictedPage();
     }
 }
