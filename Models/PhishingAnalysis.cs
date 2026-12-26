@@ -4,8 +4,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CyLog.Models
 {
-    // Added [Table("phishing_analyses")] and snake_case [Column(...)] attributes
-    // so the SQLite schema matches FSD Section 7 and the teammates' models.
     [Table("phishing_analyses")]
     public class PhishingAnalysis
     {

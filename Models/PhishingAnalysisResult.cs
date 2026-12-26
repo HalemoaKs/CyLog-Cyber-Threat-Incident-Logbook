@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 
-// Added namespace CyLog.Models so this class matches the rest of the project instead of living in the global namespace.
 namespace CyLog.Models
 {
     public class PhishingAnalysisResult

@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CyLog.Models
 {
-    // partial so teammates can add helper properties/methods in their own file
     [Table("incidents")]
     public partial class Incident
     {
@@ -11,7 +10,7 @@ namespace CyLog.Models
         [Column("incident_id")]
         public int IncidentId { get; set; }
 
-        // ---- read-only context for my part (FR-003 owns creating these) ----
+        // Report details (FR-003)
         [Column("incident_date")]
         public DateTime IncidentDate { get; set; }
 
@@ -27,7 +26,7 @@ namespace CyLog.Models
         [Column("reported_by")]
         public int ReportedBy { get; set; }
 
-        // ---- columns I own (FR-004, FR-005, FR-006) ----
+        // Assignment, status and resolution (FR-004 to FR-006)
         [Column("assigned_to")]
         public int? AssignedTo { get; set; }
 
@@ -60,7 +59,6 @@ namespace CyLog.Models
         [Column("updated_at")]
         public DateTime UpdatedAt { get; set; }
 
-        // ---- teammate columns (just here so the table is ready, I never touch these) ----
         [Column("email_text")]
         public string? EmailText { get; set; }
 

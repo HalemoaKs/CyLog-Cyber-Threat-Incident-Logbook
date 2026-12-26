@@ -2,8 +2,7 @@ using CyLog.Models;
 
 namespace CyLog.Data
 {
-    // Separate seeder so Data/DbSeeder.cs stays untouched.
-    // Sets a default bcrypt password ("Password123!") on any seeded user missing a password hash.
+    // Only seeded users without a password hash receive the default password.
     public static class AuthSeeder
     {
         public const string DefaultSeedPassword = "Password123!";

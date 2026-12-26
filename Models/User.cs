@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CyLog.Models
 {
-    // partial so teammates can add helper properties/methods in their own file
     [Table("users")]
     public partial class User
     {

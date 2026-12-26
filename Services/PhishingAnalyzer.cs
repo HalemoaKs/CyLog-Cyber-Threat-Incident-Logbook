@@ -23,7 +23,6 @@ namespace CyLog.Services
             "is.gd"
         };
 
-        // We can make a different way to implement this instead of just a list
         // Common examples of look-alike domains
         private static readonly string[] LookAlikeFragments =
         {

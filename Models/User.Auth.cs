@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CyLog.Models
 {
-    // FR-001/002 columns added via partial class so Models/User.cs stays untouched
+    // Authentication and lockout fields (FR-001, FR-002).
     public partial class User
     {
         [Column("password_hash")]

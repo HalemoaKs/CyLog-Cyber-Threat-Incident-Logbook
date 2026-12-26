@@ -33,7 +33,7 @@ export async function incidentListPage(root, ctx) {
       staff ? exportBtn : null,
       el("a", { class: "btn primary", href: "/incidents/new" }, icon("plus", 15), "Report incident"))));
 
-  // ----- Quick Status Tabs (Jakob's Law: Jira / GitHub Issues pattern) -----
+  // Status filters
   const statusTabs = el("div", { class: "status-tabs", role: "tablist" });
   const tabDefs = [
     { label: "All", params: { ...applied, status: "", overdue: "" }, active: !applied.status && applied.overdue !== "true" },

@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace CyLog.Services
 {
-    // simple exception so the controller knows which HTTP status and error code to send back
+    // Maps lifecycle errors to API status codes.
     public class IncidentLifecycleException : Exception
     {
         public int StatusCode { get; }
@@ -129,7 +129,7 @@ namespace CyLog.Services
                 throw ValidationError("Choose a status.", "status");
             }
 
-            // find the real status name (so "investigating" still works)
+            // Normalize status names case-insensitively.
             string wantedStatus = request.Status.Trim();
             string? newStatus = AllStatuses.FirstOrDefault(s => s.Equals(wantedStatus, StringComparison.OrdinalIgnoreCase));
             if (newStatus == null)
@@ -252,7 +252,7 @@ namespace CyLog.Services
             string outcome = CheckResolutionFields(incident.IncidentId, request.ResolutionOutcome, request.ResolutionSummary,
                 request.ActionTaken, request.RootCause, request.EscalatedTo, request.DuplicateOf);
 
-            // keep the old values so we can log what changed
+            // Preserve previous values for the audit trail.
             string? oldOutcome = incident.ResolutionOutcome;
             string? oldSummary = incident.ResolutionSummary;
             string? oldAction = incident.ActionTaken;
@@ -336,7 +336,7 @@ namespace CyLog.Services
             return incident;
         }
 
-        // checks the FR-006 rules, returns the clean outcome name if everything is okay
+        // Validate the resolution and return the canonical outcome (FR-006).
         private string CheckResolutionFields(int incidentId, string? outcome, string? summary, string? action,
             string? rootCause, string? escalatedTo, int? duplicateOf)
         {
