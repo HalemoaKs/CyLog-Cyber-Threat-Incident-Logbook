@@ -44,9 +44,10 @@ public class PhishingClosureNotesTests
         _db.SaveChanges();
 
         _history = new IncidentHistoryService(_db);
-        _phishingService = new PhishingService(_db, new PhishingAnalyzer(), _history);
-        _closureService = new ClosureService(_db, _history);
-        _noteService = new IncidentNoteService(_db);
+        var notifications = TestNotifications.Create(_db);
+        _phishingService = new PhishingService(_db, new PhishingAnalyzer(), _history, notifications);
+        _closureService = new ClosureService(_db, _history, notifications);
+        _noteService = new IncidentNoteService(_db, _history, notifications);
     }
 
     [TearDown]
@@ -125,6 +126,8 @@ public class PhishingClosureNotesTests
         var historyRow = _db.IncidentHistories.Single();
         Assert.That(historyRow.FieldChanged, Is.EqualTo("phishing_review"));
         Assert.That(historyRow.NewValue, Is.EqualTo("Confirmed"));
+        Assert.That(historyRow.ChangedBy, Is.EqualTo(_staff.UserId));
+        Assert.That(_db.Notifications.Single().UserId, Is.EqualTo(_reporter.UserId));
     }
 
     // =====================================================
@@ -215,7 +218,7 @@ public class PhishingClosureNotesTests
 
         Assert.That(res.Status, Is.EqualTo("Closed"));
         Assert.That(res.SelfClosed, Is.True);
-        Assert.That(_db.IncidentHistories.Any(h => h.FieldChanged == "self_closed" && h.NewValue == "true"), Is.True);
+        Assert.That(_db.IncidentHistories.Any(h => h.FieldChanged == "self_closed" && h.NewValue == "true" && h.ChangedBy == _admin.UserId), Is.True);
     }
 
     [Test]

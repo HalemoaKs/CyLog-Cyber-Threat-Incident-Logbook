@@ -14,7 +14,7 @@ namespace CyLog.Services
         private readonly IncidentHistoryService _history;
         private readonly ResponseTargetCalculator _targetCalculator;
         private readonly ChecklistService _checklist;
-        private readonly NotificationService? _notifications;
+        private readonly NotificationService _notifications;
 
         // BR-1: allowed incident types
         private static readonly string[] AllowedTypes =
@@ -43,15 +43,15 @@ namespace CyLog.Services
             AppDbContext db,
             IPhishingAnalyzer analyzer,
             IncidentHistoryService history,
+            NotificationService notifications,
             ResponseTargetCalculator? targetCalculator = null,
-            ChecklistService? checklist = null,
-            NotificationService? notifications = null)
+            ChecklistService? checklist = null)
         {
             _db = db;
             _analyzer = analyzer;
             _history = history;
             _targetCalculator = targetCalculator ?? new ResponseTargetCalculator(db);
-            _checklist = checklist ?? new ChecklistService(db, history);
+            _checklist = checklist ?? new ChecklistService(db, history, notifications);
             _notifications = notifications;
         }
 
@@ -177,8 +177,13 @@ namespace CyLog.Services
                 RespondBy = _targetCalculator.CalculateRespondBy(now, cleanSeverity)
             };
 
+            // Also cover direct service calls outside the API transaction.
+            using var transaction = _db.Database.CurrentTransaction == null ? _db.Database.BeginTransaction() : null;
             _db.Incidents.Add(incident);
             _db.SaveChanges();
+
+            _history.RecordHistory(incident.IncidentId, currentUser.UserId, "status", null, incident.Status);
+            _notifications.NotifyAdministrators(incident.IncidentId, $"Incident #{incident.IncidentId} was reported.");
 
             // save linked phishing_analyses row + history entry when flagged as Possible Phishing (FSD Section 7 & BR-8)
             if (!analyzerFailed && analysisResult != null && analysisResult.IsPossiblePhishing)
@@ -202,7 +207,12 @@ namespace CyLog.Services
 
                 _db.PhishingAnalyses.Add(record);
                 _history.RecordHistory(incident.IncidentId, currentUser.UserId, "phishing_label", null, "Possible Phishing");
-                _db.SaveChanges();
+            }
+            _db.SaveChanges();
+            if (transaction != null)
+            {
+                transaction.Commit();
+                _notifications.SendPendingEmails();
             }
 
             CreateIncidentResponse response = new CreateIncidentResponse
@@ -253,10 +263,7 @@ namespace CyLog.Services
             }
 
             DateTime now = nowUtc ?? DateTime.UtcNow;
-            if (_notifications != null)
-            {
-                _targetCalculator.NotifyOverdueIncidents(_notifications, now);
-            }
+            _targetCalculator.NotifyOverdueIncidents(_notifications, now);
 
             ChecklistProgressDto? checklistSummary = null;
             if (currentUser.Role == "IT Staff" || currentUser.Role == "Administrator")

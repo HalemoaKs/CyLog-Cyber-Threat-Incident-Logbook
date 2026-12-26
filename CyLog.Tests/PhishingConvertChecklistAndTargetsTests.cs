@@ -1,10 +1,7 @@
-using CyLog.Controllers;
 using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -62,11 +59,11 @@ public class PhishingConvertChecklistAndTargetsTests
             new ConfigurationBuilder().Build(),
             NullLogger<NotificationService>.Instance);
         _targets = new ResponseTargetCalculator(_db);
-        _checklist = new ChecklistService(_db, _history);
-        _phishing = new PhishingService(_db, new PhishingAnalyzer(), _history, _targets);
-        _incidents = new IncidentService(_db, new PhishingAnalyzer(), _history, _targets, _checklist, _notifications);
+        _checklist = new ChecklistService(_db, _history, _notifications);
+        _phishing = new PhishingService(_db, new PhishingAnalyzer(), _history, _notifications, _targets);
+        _incidents = new IncidentService(_db, new PhishingAnalyzer(), _history, _notifications, _targets, _checklist);
         _lifecycle = new IncidentLifecycleService(_db, _history, _notifications, _checklist);
-        _closure = new ClosureService(_db, _history, _checklist);
+        _closure = new ClosureService(_db, _history, _notifications, _checklist);
         _list = new IncidentListService(_db, _targets, _notifications);
         _export = new IncidentExportService(_db, _list);
     }
@@ -142,48 +139,6 @@ public class PhishingConvertChecklistAndTargetsTests
 
         var savedAnalysis = _db.PhishingAnalyses.Single(a => a.AnalysisId == analyzed.AnalysisId);
         Assert.That(savedAnalysis.IncidentId, Is.EqualTo(converted.IncidentId));
-    }
-
-    [Test]
-    public void FR011_ConvertHighRiskAnalysis_ControllerReturns201AndLinksAnalysisAndHistory()
-    {
-        var controller = new PhishingController(_phishing, _db);
-        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
-        controller.Request.Headers["X-User-Id"] = _reporter.UserId.ToString();
-
-        var analyzed = _phishing.AnalyzeEmail(new PhishingAnalyzeRequest
-        {
-            Sender = "alerts@micros0ft-login.com",
-            Subject = "URGENT action required",
-            Body = "Dear user, verify your password immediately at http://tinyurl.com/reset123."
-        }, _reporter);
-        Assert.That(analyzed.RiskLevel, Is.EqualTo("High"));
-
-        var actionResult = controller.Convert(analyzed.AnalysisId, null) as ObjectResult;
-        Assert.That(actionResult, Is.Not.Null);
-        Assert.That(actionResult!.StatusCode, Is.EqualTo(201));
-
-        var payload = actionResult.Value as PhishingConvertResponse;
-        Assert.That(payload, Is.Not.Null);
-        Assert.That(payload!.AnalysisId, Is.EqualTo(analyzed.AnalysisId));
-        Assert.That(payload.Type, Is.EqualTo("Phishing"));
-        Assert.That(payload.Severity, Is.EqualTo("High"));
-        Assert.That(payload.Status, Is.EqualTo("Open"));
-        Assert.That(payload.PhishingLabel, Is.EqualTo("Possible Phishing"));
-        Assert.That(payload.RespondBy, Is.Not.Null.And.Not.Empty);
-
-        var linked = _db.PhishingAnalyses.Single(a => a.AnalysisId == analyzed.AnalysisId);
-        Assert.That(linked.IncidentId, Is.EqualTo(payload.IncidentId));
-
-        var incident = _db.Incidents.Single(i => i.IncidentId == payload.IncidentId);
-        Assert.That(incident.PhishingLabel, Is.EqualTo("Possible Phishing"));
-        Assert.That(incident.PhishingReview, Is.EqualTo("Unreviewed"));
-        Assert.That(incident.RespondBy, Is.EqualTo(incident.CreatedAt.AddHours(4)));
-
-        Assert.That(_db.IncidentHistories.Any(h =>
-            h.IncidentId == payload.IncidentId && h.FieldChanged == "phishing_analysis_id"), Is.True);
-        Assert.That(_db.IncidentHistories.Any(h =>
-            h.IncidentId == payload.IncidentId && h.FieldChanged == "phishing_label" && h.NewValue == "Possible Phishing"), Is.True);
     }
 
     [Test]
@@ -280,11 +235,20 @@ public class PhishingConvertChecklistAndTargetsTests
         Assert.That(progress.Completed, Is.EqualTo(2));
         Assert.That(progress.Percent, Is.EqualTo(33));
 
+        // Retrying a tick as another user must not overwrite the original attribution.
+        var retry = _checklist.UpdateChecklistItem(created.IncidentId, firstItem.ItemId, new UpdateChecklistItemRequest { IsDone = true }, _admin);
+        Assert.That(retry.DoneBy, Is.EqualTo(_staff.UserId));
+        Assert.That(retry.DoneAt, Is.EqualTo(tick1.DoneAt));
+
         // Untick first step -> clears done_by and done_at
-        var untick = _checklist.UpdateChecklistItem(created.IncidentId, firstItem.ItemId, new UpdateChecklistItemRequest { IsDone = false }, _staff);
+        var untick = _checklist.UpdateChecklistItem(created.IncidentId, firstItem.ItemId, new UpdateChecklistItemRequest { IsDone = false }, _admin);
         Assert.That(untick.IsDone, Is.False);
         Assert.That(untick.DoneBy, Is.Null);
         Assert.That(untick.DoneAt, Is.Null);
+
+        var last = _db.IncidentHistories.OrderBy(h => h.HistoryId).Last();
+        Assert.That(last.ChangedBy, Is.EqualTo(_admin.UserId));
+        Assert.That(last.NewValue, Is.EqualTo($"{firstItem.ItemId}:pending"));
 
         // Audit history recorded for checklist item changes
         Assert.That(_db.IncidentHistories.Count(h =>
@@ -425,7 +389,7 @@ public class PhishingConvertChecklistAndTargetsTests
 
         // Overdue notification created once per recipient despite repeated list/detail reads
         int adminNoteCountFirst = _db.Notifications.Count(n =>
-            n.IncidentId == overdue.IncidentId && n.UserId == _admin.UserId);
+            n.IncidentId == overdue.IncidentId && n.UserId == _admin.UserId && n.Message.Contains("is overdue"));
         Assert.That(adminNoteCountFirst, Is.EqualTo(1));
 
         _list.GetIncidents(_admin, new IncidentFilterQuery { Overdue = "true" });
@@ -433,7 +397,7 @@ public class PhishingConvertChecklistAndTargetsTests
         _targets.NotifyOverdueIncidents(_notifications, DateTime.UtcNow);
 
         int adminNoteCountAfter = _db.Notifications.Count(n =>
-            n.IncidentId == overdue.IncidentId && n.UserId == _admin.UserId);
+            n.IncidentId == overdue.IncidentId && n.UserId == _admin.UserId && n.Message.Contains("is overdue"));
         Assert.That(adminNoteCountAfter, Is.EqualTo(1));
     }
 

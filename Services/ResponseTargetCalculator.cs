@@ -155,6 +155,8 @@ namespace CyLog.Services
         {
             DateTime now = nowUtc ?? DateTime.UtcNow;
 
+            // SQLite's immediate transaction serializes the check and insert across requests.
+            using var transaction = _db.Database.CurrentTransaction == null ? _db.Database.BeginTransaction() : null;
             List<Incident> overdueIncidents = _db.Incidents
                 .Where(i => i.Status == "Open" && i.RespondBy != null && i.RespondBy < now)
                 .ToList();
@@ -216,6 +218,11 @@ namespace CyLog.Services
                 _db.SaveChanges();
             }
 
+            if (transaction != null)
+            {
+                transaction.Commit();
+                notifications.SendPendingEmails();
+            }
             return createdCount;
         }
 

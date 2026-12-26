@@ -1,4 +1,3 @@
-using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -10,12 +9,12 @@ namespace CyLog.Controllers;
 public class NotificationController : ControllerBase
 {
     private readonly NotificationService _notifications;
-    private readonly AppDbContext _db;
+    private readonly CurrentUserService _currentUserService;
 
-    public NotificationController(NotificationService notifications, AppDbContext db)
+    public NotificationController(NotificationService notifications, CurrentUserService currentUserService)
     {
         _notifications = notifications;
-        _db = db;
+        _currentUserService = currentUserService;
     }
 
     // FR-018: GET api/notifications?unread=true&page=1&page_size=20
@@ -27,7 +26,7 @@ public class NotificationController : ControllerBase
     {
         try
         {
-            var user = GetCurrentUser();
+            var user = _currentUserService.GetCurrentUser(User);
             var result = _notifications.GetNotifications(user, unread, page, pageSize);
             return Ok(result);
         }
@@ -43,7 +42,7 @@ public class NotificationController : ControllerBase
     {
         try
         {
-            var user = GetCurrentUser();
+            var user = _currentUserService.GetCurrentUser(User);
             var result = _notifications.MarkRead(user, id);
             return Ok(result);
         }
@@ -82,43 +81,4 @@ public class NotificationController : ControllerBase
         }
     }
 
-    // TEMPORARY auth (until FR-001/002). Copied from IncidentLifecycleController.
-    private User? GetCurrentUser()
-    {
-        string unauthenticated = Request.Headers["X-Unauthenticated"].ToString();
-        if (unauthenticated.Equals("true", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        string idHeader = Request.Headers["X-User-Id"].ToString().Trim();
-        string roleHeader = Request.Headers["X-User-Role"].ToString().Trim();
-
-        if (idHeader != "")
-        {
-            if (!int.TryParse(idHeader, out int userId))
-            {
-                return null;
-            }
-
-            User? user = _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
-
-            // if both headers are sent they have to match
-            if (user != null && roleHeader != "" && user.Role != roleHeader)
-            {
-                return null;
-            }
-
-            return user;
-        }
-        else if (roleHeader != "")
-        {
-            return _db.Users.Where(u => u.Role == roleHeader && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-        else
-        {
-            // default: an active IT Staff user
-            return _db.Users.Where(u => u.Role == "IT Staff" && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-    }
 }

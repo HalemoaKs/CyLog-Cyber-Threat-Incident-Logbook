@@ -1,4 +1,3 @@
-using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -11,12 +10,12 @@ namespace CyLog.Controllers
     public class IncidentLifecycleController : ControllerBase
     {
         private readonly IncidentLifecycleService _service;
-        private readonly AppDbContext _db;
+        private readonly CurrentUserService _currentUserService;
 
-        public IncidentLifecycleController(IncidentLifecycleService service, AppDbContext db)
+        public IncidentLifecycleController(IncidentLifecycleService service, CurrentUserService currentUserService)
         {
             _service = service;
-            _db = db;
+            _currentUserService = currentUserService;
         }
 
         // PUT /api/incidents/{id}/assignment
@@ -25,7 +24,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 AssignmentResponse result = _service.AssignResponder(id, request, currentUser);
                 return Ok(result);
             }
@@ -33,7 +32,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }
@@ -45,7 +44,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 StatusResponse result = _service.ChangeStatus(id, request, currentUser);
                 return Ok(result);
             }
@@ -53,7 +52,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }
@@ -65,7 +64,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 ResolutionResponse result = _service.SaveResolution(id, request, currentUser);
                 return Ok(result);
             }
@@ -73,53 +72,9 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
-            }
-        }
-
-        // TEMPORARY until the real login (FR-001/002) is done, so we can test every role in Postman.
-        //   no headers                  -> first active IT Staff user
-        //   X-User-Id: 2                -> that user (must be active)
-        //   X-User-Role: Administrator  -> first active user with that role
-        //   X-Unauthenticated: true     -> not logged in (401)
-        private User? GetCurrentUser()
-        {
-            string unauthenticated = Request.Headers["X-Unauthenticated"].ToString();
-            if (unauthenticated.Equals("true", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            string idHeader = Request.Headers["X-User-Id"].ToString().Trim();
-            string roleHeader = Request.Headers["X-User-Role"].ToString().Trim();
-
-            if (idHeader != "")
-            {
-                if (!int.TryParse(idHeader, out int userId))
-                {
-                    return null;
-                }
-
-                User? user = _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
-
-                // if both headers are sent they have to match
-                if (user != null && roleHeader != "" && user.Role != roleHeader)
-                {
-                    return null;
-                }
-
-                return user;
-            }
-            else if (roleHeader != "")
-            {
-                return _db.Users.Where(u => u.Role == roleHeader && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-            }
-            else
-            {
-                // default: an active IT Staff user
-                return _db.Users.Where(u => u.Role == "IT Staff" && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
             }
         }
 

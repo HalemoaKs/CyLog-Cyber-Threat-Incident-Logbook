@@ -8,11 +8,13 @@ namespace CyLog.Services
     public class ChecklistService
     {
         private readonly AppDbContext _db;
+        private readonly NotificationService _notifications;
         private readonly IncidentHistoryService _history;
 
-        public ChecklistService(AppDbContext db, IncidentHistoryService history)
+        public ChecklistService(AppDbContext db, IncidentHistoryService history, NotificationService notifications)
         {
             _db = db;
+            _notifications = notifications;
             _history = history;
         }
 
@@ -48,7 +50,6 @@ namespace CyLog.Services
                 });
             }
 
-            _db.SaveChanges();
         }
 
         // GET /api/incidents/{id}/checklist (IT Staff, Administrator; 403 for Reporter)
@@ -116,7 +117,7 @@ namespace CyLog.Services
                 throw new IncidentLifecycleException(404, "NOT_FOUND", "Incident not found.");
             }
 
-            if (currentUser.Role != "Administrator" && incident.AssignedTo != currentUser.UserId)
+            if (currentUser.Role != "Administrator" && (currentUser.Role != "IT Staff" || incident.AssignedTo != currentUser.UserId))
             {
                 throw new IncidentLifecycleException(403, "FORBIDDEN", "Only the assigned responder or an Administrator can update the checklist.");
             }
@@ -143,13 +144,13 @@ namespace CyLog.Services
             bool newDone = request.IsDone.Value;
             DateTime now = nowUtc ?? DateTime.UtcNow;
 
-            if (newDone)
+            if (newDone && !oldDone)
             {
                 item.IsDone = true;
                 item.DoneBy = currentUser.UserId;
                 item.DoneAt = now;
             }
-            else
+            else if (!newDone)
             {
                 item.IsDone = false;
                 item.DoneBy = null;
@@ -158,6 +159,10 @@ namespace CyLog.Services
 
             if (oldDone != newDone)
             {
+                if (incident.AssignedTo.HasValue && incident.AssignedTo != currentUser.UserId)
+                    _notifications.NotifyUser(incident.AssignedTo.Value, incidentId, $"Checklist updated for incident #{incidentId}.");
+                else
+                    _notifications.NotifyAdministrators(incidentId, $"Checklist updated for incident #{incidentId}.");
                 _history.RecordHistory(
                     incidentId,
                     currentUser.UserId,

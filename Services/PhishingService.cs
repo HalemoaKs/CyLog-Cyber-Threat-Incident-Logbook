@@ -16,6 +16,7 @@ namespace CyLog.Services
         private const int MaxDescriptionLength = 2000;
 
         private readonly AppDbContext _db;
+        private readonly NotificationService _notifications;
         private readonly IPhishingAnalyzer _analyzer;
         private readonly IncidentHistoryService _history;
         private readonly ResponseTargetCalculator _targetCalculator;
@@ -24,9 +25,11 @@ namespace CyLog.Services
             AppDbContext db,
             IPhishingAnalyzer analyzer,
             IncidentHistoryService history,
+            NotificationService notifications,
             ResponseTargetCalculator? targetCalculator = null)
         {
             _db = db;
+            _notifications = notifications;
             _analyzer = analyzer;
             _history = history;
             _targetCalculator = targetCalculator ?? new ResponseTargetCalculator(db);
@@ -208,16 +211,25 @@ namespace CyLog.Services
                 RespondBy = _targetCalculator.CalculateRespondBy(now, cleanSeverity)
             };
 
+            // Also cover direct service calls outside the API transaction.
+            using var transaction = _db.Database.CurrentTransaction == null ? _db.Database.BeginTransaction() : null;
             _db.Incidents.Add(incident);
             _db.SaveChanges();
 
             analysis.IncidentId = incident.IncidentId;
+            _history.RecordHistory(incident.IncidentId, currentUser.UserId, "status", null, incident.Status);
+            _notifications.NotifyAdministrators(incident.IncidentId, $"Incident #{incident.IncidentId} was created from a phishing analysis.");
             _history.RecordHistory(incident.IncidentId, currentUser.UserId, "phishing_analysis_id", null, analysis.AnalysisId.ToString());
             if (isPossiblePhishing)
             {
                 _history.RecordHistory(incident.IncidentId, currentUser.UserId, "phishing_label", null, "Possible Phishing");
             }
             _db.SaveChanges();
+            if (transaction != null)
+            {
+                transaction.Commit();
+                _notifications.SendPendingEmails();
+            }
 
             List<string> indicators = new();
             try
@@ -298,6 +310,8 @@ namespace CyLog.Services
             // BR-8: Update only phishing_review; never change incident.Type or incident.Status.
             string? oldReview = incident.PhishingReview ?? "Unreviewed";
             incident.PhishingReview = cleanReview;
+            if (oldReview != cleanReview)
+                _notifications.NotifyUser(incident.ReportedBy, incidentId, $"Phishing review for incident #{incidentId}: {cleanReview}.");
 
             // Record the review in the immutable audit history (FR-007 & BR-8).
             _history.RecordHistory(incident.IncidentId, currentUser.UserId, "phishing_review", oldReview, cleanReview);
