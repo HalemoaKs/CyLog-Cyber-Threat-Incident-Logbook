@@ -1,6 +1,4 @@
-// Lightweight Persistent Liquid Paint Mixing Simulation (WebGL1 FBO ping-pong, ~6 KB, zero dependencies).
-// Calm, slow marbled navy/cobalt/cyan paint that physically stretches, curls, and mixes
-// when you drag your cursor through it—then slowly settles back over time.
+// WebGL 1 paint simulation with alternating framebuffers.
 
 const VERT = `
 attribute vec2 a_pos;
@@ -11,7 +9,7 @@ void main() {
 }
 `;
 
-// Shared marbled blue paint generator (used for initial canvas & ultra-slow gentle restoration)
+// Initial pattern and gradual color restoration.
 const MARBLE_LIB = `
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -77,7 +75,7 @@ void main() {
 }
 `;
 
-// Semi-Lagrangian paint advection: physically pulls, curls, and mixes existing paint along the velocity field
+// Advect the dye along the velocity field.
 const ADVECT_FRAG = `
 precision mediump float;
 varying vec2 v_uv;
@@ -93,7 +91,7 @@ ${MARBLE_LIB}
 void main() {
   vec2 rawVel = (texture2D(u_vel, v_uv).rg - 0.5) * 2.0;
 
-  // Smooth GPU-precision ambient liquid currents (no 8-bit quantization)
+  // Ambient currents
   vec2 ambFlow = vec2(
     sin(v_uv.y * 5.2 + u_time * 0.65) * 0.18 + cos((v_uv.x + v_uv.y) * 3.8 - u_time * 0.48) * 0.12,
     cos(v_uv.x * 4.6 - u_time * 0.58) * 0.16 + sin((v_uv.x - v_uv.y) * 3.5 + u_time * 0.44) * 0.11
@@ -102,7 +100,7 @@ void main() {
   vec2 prevUv = clamp(v_uv - totalVel * u_dt * 0.85, 0.002, 0.998);
   vec3 mixed = texture2D(u_dye, prevUv).rgb;
 
-  // Continuous marbling renewal so fresh glossy ribbons feed smoothly into the flowing currents
+  // Blend in the original pattern to limit color drift.
   vec3 calmBase = marblePaint(v_uv, u_time);
   vec3 outCol = mix(mixed, calmBase, 0.012);
 
@@ -110,7 +108,7 @@ void main() {
 }
 `;
 
-// Subtle, refined display pass with quiet glossy wet-paint ridge highlights & readable navy toning
+// Display pass
 const DISPLAY_FRAG = `
 precision mediump float;
 varying vec2 v_uv;
@@ -127,17 +125,17 @@ void main() {
   float hx = luma(texture2D(u_dye, v_uv + vec2(u_texel.x * 2.0, 0.0)).rgb);
   float hy = luma(texture2D(u_dye, v_uv + vec2(0.0, u_texel.y * 2.0)).rgb);
 
-  // Subtle wet acrylic sheen along folded paint swirls
+  // Highlight ridges.
   vec3 n = normalize(vec3((h0 - hx) * 7.5, (h0 - hy) * 7.5, 1.0));
   vec3 lightDir = normalize(vec3(-0.4, 0.65, 0.9));
   float spec = pow(max(dot(n, lightDir), 0.0), 20.0);
 
-  // Calm dark navy base blended with visible liquid paint swirls so white typography stays crisp
+  // Darken the background for text contrast.
   vec3 baseNavy = mix(vec3(0.035, 0.055, 0.105), vec3(0.068, 0.115, 0.235), smoothstep(0.0, 0.85, v_uv.y));
   vec3 col = mix(baseNavy, c, 0.72);
   col += vec3(0.65, 0.82, 1.0) * spec * 0.18;
 
-  // Gentle top/bottom vignette for effortless text contrast
+  // Vignette
   float vig = mix(0.84, 1.0, smoothstep(0.0, 0.35, v_uv.y) * smoothstep(1.0, 0.65, v_uv.y));
   gl_FragColor = vec4(col * vig, 1.0);
 }
@@ -199,14 +197,14 @@ export function mountLiquidPaint(canvas, host) {
   const displayProg = makeProgram(gl, VERT, DISPLAY_FRAG);
   if (!initProg || !advectProg || !displayProg) return;
 
-  // Power-of-two portrait FBOs for 100% WebGL1 compatibility & tiny VRAM footprint
+  // Power-of-two textures for WebGL 1.
   const DYE_W = 256;
   const DYE_H = 512;
   let dyeA = makeFbo(gl, DYE_W, DYE_H);
   let dyeB = makeFbo(gl, DYE_W, DYE_H);
   if (!dyeA || !dyeB) return;
 
-  // Tiny 48x96 32-bit float velocity grid (4,608 cells = <0.15ms CPU, zero 8-bit quantization)
+  // Velocity grid
   const VW = 48;
   const VH = 96;
   let vx = new Float32Array(VW * VH);
@@ -227,7 +225,7 @@ export function mountLiquidPaint(canvas, host) {
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   }
 
-  // Seed dyeA with initial marbled liquid blue paint
+  // Initialize the first dye buffer.
   gl.bindFramebuffer(gl.FRAMEBUFFER, dyeA.fbo);
   gl.viewport(0, 0, DYE_W, DYE_H);
   bindQuad(initProg);
@@ -260,7 +258,7 @@ export function mountLiquidPaint(canvas, host) {
     return [nx, ny];
   }
 
-  // Stir fluid velocity smoothly along a brush stroke (with gentle vortex curl!)
+  // Apply the brush stroke to the velocity field.
   function splatVelocity(ux, uy, dvx, dvy) {
     const cx = ux * (VW - 1);
     const cy = uy * (VH - 1);
@@ -279,7 +277,7 @@ export function mountLiquidPaint(canvas, host) {
         if (d2 > r2) continue;
         const w = Math.exp(-d2 / (r2 * 0.34));
         const idx = y * VW + x;
-        // Main viscous drag + subtle rotational swirl so paint curls into eddies around the cursor
+        // Combine drag and rotation.
         vx[idx] = clamp(vx[idx] + (dvx * 1.45 - dy * 0.012 * (dvx + dvy)) * w, -1.0, 1.0);
         vy[idx] = clamp(vy[idx] + (dvy * 1.45 + dx * 0.012 * (dvx + dvy)) * w, -1.0, 1.0);
       }
@@ -299,7 +297,7 @@ export function mountLiquidPaint(canvas, host) {
     const dy = clamp(ny - pointer.y, -0.09, 0.09);
     const speed = Math.hypot(dx, dy);
     if (speed > 0.0005) {
-      // Interpolate 2 substeps for continuous silky brush mixing
+      // Interpolate between pointer samples.
       splatVelocity((pointer.x + nx) * 0.5, (pointer.y + ny) * 0.5, dx * 6.5, dy * 6.5);
       splatVelocity(nx, ny, dx * 6.5, dy * 6.5);
       pointer.stir = Math.min(1.0, pointer.stir + speed * 8.0);
@@ -317,16 +315,16 @@ export function mountLiquidPaint(canvas, host) {
     pointer.inside = false;
   });
 
-  // Update 48x96 velocity field (self-advection + gentle curl + very slow ambient ocean drift)
+  // Update the velocity field.
   function stepVelocity(dt, t) {
-    const decay = Math.pow(0.28, dt); // lingers gently for ~2-3s of trailing paint swirl
+    const decay = Math.pow(0.28, dt); // Velocity decay
     for (let y = 1; y < VH - 1; y++) {
       const ny = y / VH;
       for (let x = 1; x < VW - 1; x++) {
         const nx = x / VW;
         const idx = y * VW + x;
 
-        // Backtrace velocity along itself (fluid momentum!)
+        // Backtrace the velocity field.
         const bx = clamp(x - vx[idx] * dt * 14.0, 1, VW - 2.001);
         const by = clamp(y - vy[idx] * dt * 28.0, 1, VH - 2.001);
         const x0 = Math.floor(bx);
@@ -341,11 +339,11 @@ export function mountLiquidPaint(canvas, host) {
         const avx = (vx[i00] * (1 - fx) + vx[i10] * fx) * (1 - fy) + (vx[i01] * (1 - fx) + vx[i11] * fx) * fy;
         const avy = (vy[i00] * (1 - fx) + vy[i10] * fx) * (1 - fy) + (vy[i01] * (1 - fx) + vy[i11] * fx) * fy;
 
-        // Soft 4-neighbor viscosity smoothing (makes paint move like thick, creamy acrylic)
+        // Smooth velocity using four adjacent cells.
         const sVx = (vx[idx - 1] + vx[idx + 1] + vx[idx - VW] + vx[idx + VW]) * 0.25;
         const sVy = (vy[idx - 1] + vy[idx + 1] + vy[idx - VW] + vy[idx + VW]) * 0.25;
 
-        // Continuous, smooth divergence-free ambient liquid currents so the paint visibly flows on its own
+        // Add ambient flow.
         const ambX = Math.sin(ny * 5.2 + t * 0.34) * 0.11 + Math.cos((nx + ny) * 3.6 - t * 0.24) * 0.07;
         const ambY = Math.cos(nx * 4.6 - t * 0.29) * 0.10 + Math.sin((nx - ny) * 3.4 + t * 0.22) * 0.06;
 
@@ -411,7 +409,7 @@ export function mountLiquidPaint(canvas, host) {
     // Swap ping-pong buffers
     const swap = dyeA; dyeA = dyeB; dyeB = swap;
 
-    // Pass 2: Render subtle glossy liquid paint to screen
+    // Pass 2: Render the dye.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     bindQuad(displayProg);

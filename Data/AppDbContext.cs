@@ -157,8 +157,7 @@ namespace CyLog.Data
                 .HasIndex(p => p.CreatedAt);
         }
 
-        // updated_at must change on every save, so I do it here once
-        // instead of remembering it in every service method
+        // Centralize updated_at handling for all save paths.
         public override int SaveChanges(bool acceptAllChangesOnSuccess)
         {
             CheckHistoryIsReadOnly();

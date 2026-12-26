@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace CyLog.Controllers
 {
-    // FR-016: Incident notes endpoints (no [ApiController] so our ErrorResponse JSON is always used).
+    // FR-016. Explicit model validation preserves the ErrorResponse format.
     [Route("api/incidents")]
     public class NoteController : ControllerBase
     {

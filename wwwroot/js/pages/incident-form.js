@@ -36,7 +36,7 @@ export async function incidentFormPage(root, ctx) {
   const type = select(TYPES, { placeholder: "Choose incident type", value: draft.type });
   let selectedSeverity = draft.severity || "";
 
-  // Visual Severity Picker Cards (Jakob's Law: clear visual urgency)
+  // Severity options
   const sevErrorHolder = el("div");
   const sevOptions = SEVERITIES.map((sev) => {
     const key = sev.toLowerCase();

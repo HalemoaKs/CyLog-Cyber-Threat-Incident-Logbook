@@ -1,6 +1,5 @@
 using CyLog.Models;
 
-// Added namespace CyLog.Services to match IncidentLifecycleService and IncidentHistoryService.
 namespace CyLog.Services
 {
     public interface IPhishingAnalyzer

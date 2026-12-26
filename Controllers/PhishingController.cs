@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace CyLog.Controllers
 {
-    // Removed [ApiController] so model-binding errors do not bypass our standard ErrorResponse JSON.
+    // Explicit model validation preserves the ErrorResponse format.
     // Handles FR-010 (POST /api/phishing/analyze) and FR-015 (PATCH /api/incidents/{id}/phishing-review).
     [Route("api/phishing")]
     public class PhishingController : ControllerBase

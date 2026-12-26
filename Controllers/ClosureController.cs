@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace CyLog.Controllers
 {
-    // FR-013: Closure review endpoint (no [ApiController] so our ErrorResponse JSON is always used).
+    // FR-013. Explicit model validation preserves the ErrorResponse format.
     [Route("api/incidents")]
     public class ClosureController : ControllerBase
     {

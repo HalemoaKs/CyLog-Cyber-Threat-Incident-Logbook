@@ -2,8 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace CyLog.Models.DTOs;
 
-// Raw filter values from the query string. All strings so a bad value
-// becomes our VALIDATION_ERROR JSON instead of a model-binding error.
+// Keep raw query values as strings so invalid filters return the API’s VALIDATION_ERROR response.
 public class IncidentFilterQuery
 {
     public string? Type { get; set; }

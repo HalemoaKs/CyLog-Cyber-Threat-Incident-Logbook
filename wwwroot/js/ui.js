@@ -172,8 +172,7 @@ const AVATAR_CENTER = AVATAR_VIEWBOX / 2;
 const avatarMetricsCache = new Map();
 let avatarMeasureCtx = null;
 
-// Unified SVG avatar boilerplate: measures the exact glyph ink bounds of any initials
-// so every user profile badge is optically centered with identical proportions at every size.
+// Center initials using the visible glyph bounds.
 function measureAvatarInitials(initials) {
   if (avatarMetricsCache.has(initials)) return avatarMetricsCache.get(initials);
   let fontSize = 16;

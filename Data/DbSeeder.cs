@@ -4,7 +4,7 @@ namespace CyLog.Data
 {
     public static class DbSeeder
     {
-        // adds sample users + incidents so we can test right away (only if the tables are empty)
+        // Seed sample users and incidents only when their tables are empty.
         public static void Seed(AppDbContext db)
         {
             if (!db.Users.Any())
