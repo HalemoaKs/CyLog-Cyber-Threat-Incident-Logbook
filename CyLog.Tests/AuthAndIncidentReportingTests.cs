@@ -53,7 +53,7 @@ namespace CyLog.Tests
             _userService = new UserService(_db);
             _currentUserService = new CurrentUserService(_db);
             _historyService = new IncidentHistoryService(_db);
-            _incidentService = new IncidentService(_db, new PhishingAnalyzer(), _historyService);
+            _incidentService = new IncidentService(_db, new PhishingAnalyzer(), _historyService, TestNotifications.Create(_db));
         }
 
         [TearDown]
@@ -501,7 +501,7 @@ namespace CyLog.Tests
         public void CreateIncident_WhenPhishingAnalyzerFails_StillSavesWithFallbackMessage()
         {
             DateTime fixedNow = new DateTime(2026, 10, 24, 1, 0, 0, DateTimeKind.Utc);
-            IncidentService serviceWithBrokenAnalyzer = new IncidentService(_db, new FailingPhishingAnalyzer(), _historyService);
+            IncidentService serviceWithBrokenAnalyzer = new IncidentService(_db, new FailingPhishingAnalyzer(), _historyService, TestNotifications.Create(_db));
 
             CreateIncidentResponse res = serviceWithBrokenAnalyzer.CreateIncident(new CreateIncidentRequest
             {

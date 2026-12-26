@@ -33,7 +33,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }
@@ -53,7 +53,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }

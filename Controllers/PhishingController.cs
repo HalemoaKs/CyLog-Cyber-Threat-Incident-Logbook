@@ -1,4 +1,3 @@
-using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -12,12 +11,12 @@ namespace CyLog.Controllers
     public class PhishingController : ControllerBase
     {
         private readonly PhishingService _service;
-        private readonly AppDbContext _db;
+        private readonly CurrentUserService _currentUserService;
 
-        public PhishingController(PhishingService service, AppDbContext db)
+        public PhishingController(PhishingService service, CurrentUserService currentUserService)
         {
             _service = service;
-            _db = db;
+            _currentUserService = currentUserService;
         }
 
         // FR-010: POST /api/phishing/analyze
@@ -26,7 +25,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 PhishingAnalyzeResponse result = _service.AnalyzeEmail(request, currentUser);
                 return Ok(result);
             }
@@ -34,7 +33,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }
@@ -46,7 +45,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 PhishingConvertResponse result = _service.ConvertToIncident(analysisId, request, currentUser);
                 return StatusCode(201, result);
             }
@@ -54,7 +53,7 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
             }
@@ -67,7 +66,7 @@ namespace CyLog.Controllers
         {
             try
             {
-                User? currentUser = GetCurrentUser();
+                User? currentUser = _currentUserService.GetCurrentUser(User);
                 PhishingReviewResponse result = _service.ReviewPhishingLabel(id, request, currentUser);
                 return Ok(result);
             }
@@ -75,47 +74,9 @@ namespace CyLog.Controllers
             {
                 return MakeError(ex);
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is not Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException)
             {
                 return ServerError();
-            }
-        }
-
-        // TEMPORARY auth copied from IncidentLifecycleController until FR-001/002 is done.
-        private User? GetCurrentUser()
-        {
-            string unauthenticated = Request.Headers["X-Unauthenticated"].ToString();
-            if (unauthenticated.Equals("true", StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            string idHeader = Request.Headers["X-User-Id"].ToString().Trim();
-            string roleHeader = Request.Headers["X-User-Role"].ToString().Trim();
-
-            if (idHeader != "")
-            {
-                if (!int.TryParse(idHeader, out int userId))
-                {
-                    return null;
-                }
-
-                User? user = _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
-
-                if (user != null && roleHeader != "" && user.Role != roleHeader)
-                {
-                    return null;
-                }
-
-                return user;
-            }
-            else if (roleHeader != "")
-            {
-                return _db.Users.Where(u => u.Role == roleHeader && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-            }
-            else
-            {
-                return _db.Users.Where(u => u.Role == "IT Staff" && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
             }
         }
 

@@ -11,17 +11,19 @@ namespace CyLog.Services
     public class ClosureService
     {
         private readonly AppDbContext _db;
+        private readonly NotificationService _notifications;
         private readonly IncidentHistoryService _history;
         private readonly ChecklistService _checklist;
 
         // Outcomes that require reporter confirmation (or 3 days elapsed) before closure (BR-11).
         private static readonly string[] ConfirmationRequiredOutcomes = { "Fixed", "Mitigated", "Escalated" };
 
-        public ClosureService(AppDbContext db, IncidentHistoryService history, ChecklistService? checklist = null)
+        public ClosureService(AppDbContext db, IncidentHistoryService history, NotificationService notifications, ChecklistService? checklist = null)
         {
             _db = db;
+            _notifications = notifications;
             _history = history;
-            _checklist = checklist ?? new ChecklistService(db, history);
+            _checklist = checklist ?? new ChecklistService(db, history, notifications);
         }
 
         // POST /api/incidents/{id}/closure-review
@@ -44,6 +46,9 @@ namespace CyLog.Services
             {
                 throw new IncidentLifecycleException(404, "NOT_FOUND", "Incident not found.");
             }
+
+            if (incident.Status == "Closed")
+                throw new IncidentLifecycleException(403, "FORBIDDEN", "Closed incidents are read-only.");
 
             // Closure review applies only to Resolved incidents.
             if (incident.Status != "Resolved")
@@ -68,6 +73,13 @@ namespace CyLog.Services
         // Handles decision == "approve" (BR-9 and BR-11).
         private ClosureReviewResponse ApproveClosure(Incident incident, string? closureNote, User currentUser)
         {
+            // Reassignment after resolution must not bypass independent review or restart the clock.
+            var resolution = _db.IncidentHistories
+                .Where(h => h.IncidentId == incident.IncidentId && h.FieldChanged == "status" && h.NewValue == "Resolved")
+                .OrderByDescending(h => h.HistoryId)
+                .FirstOrDefault();
+            bool markNoResponse = false;
+
             // BR-11: Check reporter confirmation for Fixed, Mitigated, and Escalated outcomes.
             bool needsConfirmation = incident.ResolutionOutcome != null &&
                 ConfirmationRequiredOutcomes.Contains(incident.ResolutionOutcome);
@@ -81,11 +93,11 @@ namespace CyLog.Services
                     // Check if 3 days have passed with no answer OR reporter account was deactivated (FSD Section 8).
                     User? reporter = _db.Users.FirstOrDefault(u => u.UserId == incident.ReportedBy);
                     bool reporterDeactivated = reporter == null || !reporter.IsActive;
-                    bool threeDaysPassed = (DateTime.UtcNow - incident.UpdatedAt).TotalDays >= 3;
+                    bool threeDaysPassed = (DateTime.UtcNow - (resolution?.ChangedAt ?? incident.UpdatedAt)).TotalDays >= 3;
 
                     if (threeDaysPassed || reporterDeactivated)
                     {
-                        incident.ReporterFeedback = "No response";
+                        markNoResponse = true;
                     }
                     else
                     {
@@ -100,7 +112,7 @@ namespace CyLog.Services
             }
 
             // BR-9: Check self-closure rule (Admin should not close an incident they resolved themselves).
-            bool isSelfClosed = incident.AssignedTo == currentUser.UserId;
+            bool isSelfClosed = (resolution?.ChangedBy ?? incident.AssignedTo) == currentUser.UserId;
             if (isSelfClosed)
             {
                 int activeAdminCount = _db.Users.Count(u => u.Role == "Administrator" && u.IsActive);
@@ -125,12 +137,20 @@ namespace CyLog.Services
                 }
             }
 
+            if (markNoResponse)
+            {
+                _history.RecordHistory(incident.IncidentId, currentUser.UserId, "reporter_feedback", incident.ReporterFeedback, "No response");
+                incident.ReporterFeedback = "No response";
+            }
+            _notifications.NotifyUser(incident.ReportedBy, incident.IncidentId, $"Incident #{incident.IncidentId} was closed.");
+
             // Update incident to Closed and record closure metadata.
             incident.Status = "Closed";
             incident.ClosedBy = currentUser.UserId;
             incident.ClosedAt = DateTime.UtcNow;
             if (!string.IsNullOrWhiteSpace(closureNote))
             {
+                _history.RecordHistory(incident.IncidentId, currentUser.UserId, "closure_note", incident.ClosureNote, closureNote.Trim());
                 incident.ClosureNote = closureNote.Trim();
             }
 
@@ -171,6 +191,8 @@ namespace CyLog.Services
 
             // Record status change and return reason in audit history (FR-007).
             _history.RecordHistory(incident.IncidentId, currentUser.UserId, "status", "Resolved", "Investigating");
+            if (incident.AssignedTo.HasValue)
+                _notifications.NotifyUser(incident.AssignedTo.Value, incident.IncidentId, $"Incident #{incident.IncidentId} was returned to Investigating.");
             _history.RecordHistory(incident.IncidentId, currentUser.UserId, "return_reason", null, reason.Trim());
 
             _db.SaveChanges();

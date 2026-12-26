@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using CyLog.Data;
 using Npgsql;
 
@@ -6,6 +8,20 @@ namespace CyLog.Tests
     [TestFixture]
     public class PostgresConnectionHelperTests
     {
+        [Test]
+        public async Task DevelopmentStartup_ConfiguresPostgresWithoutOpeningConnection()
+        {
+            await using var app = Program.BuildApp(["--environment=Development",
+                "--ConnectionStrings:DefaultConnection=Host=127.0.0.1;Port=1;Database=offline;Username=offline",
+                "--Database:ApplyMigrations=false", "--Database:SeedSampleData=false"]);
+            using var scope = app.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.That(db.Database.IsNpgsql(), Is.True);
+            Assert.That(db.Database.CreateExecutionStrategy().RetriesOnFailure, Is.False);
+            Assert.That(db.Database.HasPendingModelChanges(), Is.False);
+            Assert.That(db.Database.GetDbConnection().State, Is.EqualTo(System.Data.ConnectionState.Closed));
+        }
+
         [Test]
         public void NormalizeConnectionString_ParsesSupabaseSessionPoolerUri_AndRequiresSsl()
         {

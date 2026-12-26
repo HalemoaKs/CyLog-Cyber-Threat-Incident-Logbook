@@ -392,13 +392,12 @@ window.addEventListener("cylog:unauth", () => {
 });
 
 async function restoreSession() {
-  const me = session.get();
-  if (!me || me.mode !== "cookie") return;
+  // Verify the cookie on every boot, including when local storage is empty.
   try {
     const user = await api("GET", "/api/auth/me", null, { noRedirect: true });
     session.set({ mode: "cookie", user_id: user.user_id, role: user.role, full_name: user.full_name });
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
+    if (err instanceof ApiError && [401, 403].includes(err.status)) {
       session.clear();
       resetCaches();
     }

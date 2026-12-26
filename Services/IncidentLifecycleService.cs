@@ -44,7 +44,7 @@ namespace CyLog.Services
             _db = db;
             _history = history;
             _notifications = notifications;
-            _checklist = checklist ?? new ChecklistService(db, history);
+            _checklist = checklist ?? new ChecklistService(db, history, notifications);
         }
 
         // =====================================================
@@ -102,11 +102,10 @@ namespace CyLog.Services
 
             int? oldAssignee = incident.AssignedTo;
             incident.AssignedTo = responder.UserId;
-            // hooks for teammates' features
-            RecordHistoryStub(incident.IncidentId, currentUser.UserId, "assigned_to", oldAssignee?.ToString(), responder.UserId.ToString());
-            NotifyUserStub(responder.UserId, incident.IncidentId, "Incident #" + incident.IncidentId + " was assigned to you.");
+            _history.RecordHistory(incident.IncidentId, currentUser.UserId, "assigned_to", oldAssignee?.ToString(), responder.UserId.ToString());
+            _notifications.NotifyUser(responder.UserId, incident.IncidentId, "Incident #" + incident.IncidentId + " was assigned to you.");
+            _checklist.InitializeChecklistForIncident(incident.IncidentId, incident.Type);
             _db.SaveChanges();
-            InitChecklistStub(incident.IncidentId, incident.Type);
 
             return new AssignmentResponse
             {
@@ -196,23 +195,31 @@ namespace CyLog.Services
             }
 
             incident.Status = newStatus;
-            RecordHistoryStub(incident.IncidentId, currentUser!.UserId, "status", oldStatus, newStatus);
+            _history.RecordHistory(incident.IncidentId, currentUser!.UserId, "status", oldStatus, newStatus);
 
             if (isReopen)
             {
                 // also log the reason, and tell the responder (if somebody else reopened it)
-                RecordHistoryStub(incident.IncidentId, currentUser.UserId, "reopen_reason", null, request.Reason!.Trim());
+                _history.RecordHistory(incident.IncidentId, currentUser.UserId, "reopen_reason", null, request.Reason!.Trim());
 
                 if (incident.AssignedTo != null)
                 {
-                    NotifyUserStub(incident.AssignedTo.Value, incident.IncidentId,
+                    _notifications.NotifyUser(incident.AssignedTo.Value, incident.IncidentId,
                         "Incident #" + incident.IncidentId + " was returned to Investigating.");
                 }
             }
 
+            if (newStatus == "Investigating" && !isReopen)
+                _notifications.NotifyUser(incident.ReportedBy, incidentId, $"Investigation started for incident #{incidentId}.");
+
             if (newStatus == "Resolved")
             {
-                NotifyUserStub(incident.ReportedBy, incident.IncidentId,
+                if (incident.ReporterFeedback is "Fixed" or "Not fixed" or "No response")
+                {
+                    _history.RecordHistory(incidentId, currentUser.UserId, "reporter_feedback", incident.ReporterFeedback, "Not asked");
+                    incident.ReporterFeedback = "Not asked";
+                }
+                _notifications.NotifyUser(incident.ReportedBy, incident.IncidentId,
                     "Incident #" + incident.IncidentId + " was resolved. Please tell us if the problem is fixed.");
                 _notifications.NotifyAdministrators(incident.IncidentId,
                     "Incident #" + incident.IncidentId + " is resolved and waiting for closure review.");
@@ -285,6 +292,9 @@ namespace CyLog.Services
             RecordIfChanged(incident.IncidentId, userId, "escalated_to", oldEscalatedTo, incident.EscalatedTo);
             RecordIfChanged(incident.IncidentId, userId, "duplicate_of", oldDuplicateOf?.ToString(), incident.DuplicateOf?.ToString());
 
+            if (_db.Entry(incident).State == Microsoft.EntityFrameworkCore.EntityState.Modified)
+                _notifications.NotifyAdministrators(incidentId, $"Resolution details updated for incident #{incidentId}.");
+
             _db.SaveChanges();
 
             return new ResolutionResponse
@@ -313,7 +323,7 @@ namespace CyLog.Services
             }
 
             // admin OR the person the incident is assigned to
-            if (currentUser.Role != "Administrator" && incident.AssignedTo != currentUser.UserId)
+            if (currentUser.Role != "Administrator" && (currentUser.Role != "IT Staff" || incident.AssignedTo != currentUser.UserId))
             {
                 throw Forbidden(forbiddenMessage);
             }
@@ -389,7 +399,7 @@ namespace CyLog.Services
         {
             if (oldVal != newVal)
             {
-                RecordHistoryStub(incidentId, changedBy, field, oldVal, newVal);
+                _history.RecordHistory(incidentId, changedBy, field, oldVal, newVal);
             }
         }
 
@@ -421,23 +431,5 @@ namespace CyLog.Services
             return new IncidentLifecycleException(400, "VALIDATION_ERROR", message, field);
         }
 
-        // =====================================================
-        // stubs for teammates' features (they fill these in later)
-        // =====================================================
-
-        private void RecordHistoryStub(int incidentId, int changedBy, string field, string? oldVal, string? newVal)
-        {
-            _history.RecordHistory(incidentId, changedBy, field, oldVal, newVal);
-        }
-
-        private void NotifyUserStub(int userId, int incidentId, string message)
-        {
-            _notifications.NotifyUser(userId, incidentId, message);
-        }
-
-        private void InitChecklistStub(int incidentId, string incidentType)
-        {
-            _checklist.InitializeChecklistForIncident(incidentId, incidentType);
-        }
     }
 }

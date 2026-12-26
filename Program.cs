@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using CyLog.Data;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -10,23 +11,35 @@ namespace CyLog
     {
         public static void Main(string[] args)
         {
-            var builder = WebApplication.CreateBuilder(args);
+            BuildApp(args).Run();
+        }
+
+        public static WebApplication BuildApp(string[] args)
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                Args = args,
+                ApplicationName = typeof(Program).Assembly.GetName().Name
+            });
 
             // Add services to the container.
-            builder.Services.AddControllersWithViews();
+            builder.Services.AddControllersWithViews(options => options.Filters.Add<ApiTransactionFilter>());
 
-            // Database (PostgreSQL / Supabase via Npgsql)
-            // Accepts either an Npgsql key-value connection string or a Supabase postgresql:// URI.
-            string? rawConnectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-                ?? builder.Configuration["DATABASE_URL"];
-            string connectionString = PostgresConnectionHelper.NormalizeConnectionString(rawConnectionString ?? string.Empty);
-
-            builder.Services.AddDbContext<AppDbContext>(options =>
-                options.UseNpgsql(connectionString, npgsql =>
-                    npgsql.EnableRetryOnFailure(
-                        maxRetryCount: 3,
-                        maxRetryDelay: TimeSpan.FromSeconds(5),
-                        errorCodesToAdd: null)));
+            var connection = builder.Configuration.GetConnectionString("DefaultConnection");
+            bool testing = builder.Environment.IsEnvironment("Testing");
+            if (testing)
+            {
+                builder.Services.AddDbContext<AppDbContext>(options =>
+                    options.UseSqlite(connection ?? throw new InvalidOperationException("A test database is required.")));
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(connection))
+                    connection = builder.Configuration["DATABASE_URL"];
+                var postgres = PostgresConnectionHelper.NormalizeConnectionString(connection ?? string.Empty);
+                // API actions own their transactions. Retrying individual commands would be unsafe.
+                builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(postgres));
+            }
 
             // FR-001, FR-002: cookie session authentication (30-minute inactivity timeout)
             builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -38,6 +51,22 @@ namespace CyLog
                     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                     options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
                     options.SlidingExpiration = true;
+                    // Renew on each authenticated request for a full 30 minutes of inactivity.
+                    options.Events.OnValidatePrincipal = context =>
+                    {
+                        var users = context.HttpContext.RequestServices.GetRequiredService<CurrentUserService>();
+                        var user = users.GetCurrentUser(context.Principal);
+                        if (user == null)
+                        {
+                            context.RejectPrincipal();
+                        }
+                        else
+                        {
+                            context.ReplacePrincipal(users.BuildClaimsPrincipal(user));
+                            context.ShouldRenew = true;
+                        }
+                        return Task.CompletedTask;
+                    };
                     options.Events.OnRedirectToLogin = context =>
                     {
                         if (context.Request.Path.StartsWithSegments("/api"))
@@ -107,17 +136,19 @@ namespace CyLog
 
             var app = builder.Build();
 
-            // Apply pending EF Core migrations automatically on startup,
-            // and seed sample users/incidents only in Development (or when explicitly enabled).
-            using (var scope = app.Services.CreateScope())
+            // PostgreSQL schema and sample data changes require explicit opt-in.
+            bool migrate = builder.Configuration.GetValue<bool>("Database:ApplyMigrations");
+            bool seed = testing || builder.Configuration.GetValue<bool>("Database:SeedSampleData");
+            if (seed || migrate)
             {
+                using var scope = app.Services.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                db.Database.Migrate();
+                if (testing)
+                    db.Database.EnsureCreated();
+                else if (migrate)
+                    db.Database.Migrate();
 
-                bool seedSampleData = app.Environment.IsDevelopment() ||
-                    builder.Configuration.GetValue<bool>("Database:SeedSampleData");
-
-                if (seedSampleData)
+                if (seed)
                 {
                     DbSeeder.Seed(db);
                     AuthSeeder.SeedPasswords(db);
@@ -152,6 +183,26 @@ namespace CyLog
             app.UseAuthentication();
             app.UseAuthorization();
 
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments("/api") &&
+                    context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() == null)
+                {
+                    if (context.User.Identity?.IsAuthenticated != true)
+                    {
+                        await context.ChallengeAsync();
+                        return;
+                    }
+                    if (!context.User.IsInRole("Reporter") && !context.User.IsInRole("IT Staff") &&
+                        !context.User.IsInRole("Administrator"))
+                    {
+                        await context.ForbidAsync();
+                        return;
+                    }
+                }
+                await next();
+            });
+
             app.MapStaticAssets();
             app.MapControllers();
             app.MapControllerRoute(
@@ -159,7 +210,7 @@ namespace CyLog
                 pattern: "{controller}/{action}/{id?}")
                 .WithStaticAssets();
 
-            app.Run();
+            return app;
         }
     }
 }

@@ -1,8 +1,4 @@
-// All calls to the CyLog backend go through this file.
-// Auth: "cookie" mode uses the session cookie from /api/auth/login (FR-001).
-//       "header" mode sends X-User-Id / X-User-Role (temporary testing login, until FR-001/002 is done).
-
-const BASE = window.CYLOG_API_BASE || "";
+// The browser sends the HttpOnly cookie. Cached user details are for display only.
 const STORE = "cylog_session";
 
 export const session = {
@@ -40,16 +36,6 @@ export function qs(params) {
   return text ? "?" + text : "";
 }
 
-function authHeaders() {
-  const me = session.get();
-  const headers = {};
-  if (me && me.user_id !== undefined && me.role) {
-    headers["X-User-Id"] = String(me.user_id);
-    headers["X-User-Role"] = me.role;
-  }
-  return headers;
-}
-
 async function toError(res) {
   let code = "ERROR";
   let message = "Request failed (" + res.status + ").";
@@ -72,22 +58,33 @@ async function toError(res) {
 // options.noRedirect: do not send the user to the login page on 401
 export async function api(method, path, body, options) {
   const opts = options || {};
-  const headers = authHeaders();
-  const init = { method: method, headers: headers };
+  const url = new URL(path, window.location.origin);
+  if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/")) {
+    throw new TypeError("Expected a local /api/ path.");
+  }
+  const headers = {};
+  const init = { method, headers, credentials: "same-origin", signal: opts.signal };
   if (body !== undefined && body !== null) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
 
-  const res = await fetch(BASE + path, init);
+  const res = await fetch(url, init);
+  const alert = document.getElementById("api-access-error");
+  if (alert) alert.hidden = true;
   if (!res.ok) {
     const err = await toError(res);
+    if (alert && [401, 403].includes(res.status)) {
+      alert.textContent = err.message;
+      alert.hidden = false;
+    }
     if (res.status === 401 && !opts.noRedirect) {
       window.dispatchEvent(new Event("cylog:unauth"));
     }
     throw err;
   }
   if (res.status === 204) return null;
+  if (res.headers.get("content-type")?.includes("text/csv")) return res.blob();
   const text = await res.text();
   if (!text) return null;
   try {
@@ -97,9 +94,12 @@ export async function api(method, path, body, options) {
   }
 }
 
+window.cylogApi = (path, { method = "GET", body, signal } = {}) =>
+  api(method, path, body, { signal });
+
 // FR-009: download the CSV for the current filters
 export async function downloadCsv(params) {
-  const res = await fetch(BASE + "/api/incidents/export" + qs(params), { headers: authHeaders() });
+  const res = await fetch("/api/incidents/export" + qs(params), { credentials: "same-origin" });
   if (!res.ok) {
     const err = await toError(res);
     if (res.status === 401) window.dispatchEvent(new Event("cylog:unauth"));

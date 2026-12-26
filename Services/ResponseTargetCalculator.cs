@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
@@ -155,6 +156,11 @@ namespace CyLog.Services
         {
             DateTime now = nowUtc ?? DateTime.UtcNow;
 
+            // SQLite's immediate transaction serializes the check and insert across requests.
+            using var transaction = _db.Database.CurrentTransaction == null ? _db.Database.BeginTransaction() : null;
+            // PostgreSQL READ COMMITTED needs a transaction-scoped lock across concurrent scans.
+            if (_db.Database.IsNpgsql())
+                _db.Database.ExecuteSqlRaw("SELECT pg_advisory_xact_lock(1129925703, 19)");
             List<Incident> overdueIncidents = _db.Incidents
                 .Where(i => i.Status == "Open" && i.RespondBy != null && i.RespondBy < now)
                 .ToList();
@@ -216,6 +222,11 @@ namespace CyLog.Services
                 _db.SaveChanges();
             }
 
+            if (transaction != null)
+            {
+                transaction.Commit();
+                notifications.SendPendingEmails();
+            }
             return createdCount;
         }
 
