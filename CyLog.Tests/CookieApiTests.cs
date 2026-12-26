@@ -254,4 +254,58 @@ public class CookieApiTests
         db.Entry(incident).Reload();
         Assert.That(incident.Severity, Is.EqualTo("Medium"));
     }
+
+    [Test]
+    public async Task HealthIsPublicAndDoesNotExposeConnectionDetails()
+    {
+        using var client = Client();
+        using var response = await client.GetAsync("/api/health");
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(await response.Content.ReadAsStringAsync(), Is.EqualTo("{\"status\":\"healthy\"}"));
+        Assert.That(response.Headers.CacheControl?.NoStore, Is.True);
+    }
+
+    [Test]
+    public async Task StaleAndUnversionedEditsCannotOverwriteAnAssignmentOrEmitSideEffects()
+    {
+        using var scope = _app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var incident = new Incident { ReportedBy = _reporterId, Type = "Malware", Severity = "High" };
+        db.Incidents.Add(incident);
+        db.SaveChanges();
+        var url = $"/api/incidents/{incident.IncidentId}";
+        using var admin = await Login("alex.admin@cylog.test");
+        using var first = await admin.GetAsync(url);
+        using var second = await _staff.GetAsync(url);
+        Assert.That(first.Headers.ETag, Is.Not.Null);
+        Assert.That(second.Headers.ETag, Is.EqualTo(first.Headers.ETag));
+
+        async Task<HttpResponseMessage> Assign(HttpClient client, HttpResponseMessage? snapshot, int userId)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, url + "/assignment")
+                { Content = JsonContent.Create(new { assigned_to = userId }) };
+            if (snapshot != null) request.Headers.IfMatch.Add(snapshot.Headers.ETag!);
+            return await client.SendAsync(request);
+        }
+
+        using var saved = await Assign(admin, first, 4);
+        Assert.That(saved.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        Assert.That(saved.Headers.ETag, Is.Not.EqualTo(first.Headers.ETag));
+        await AssertError(await Assign(_staff, second, 5), HttpStatusCode.Conflict, "CONFLICT");
+        await AssertError(await Assign(_staff, null, 5), HttpStatusCode.Conflict, "CONFLICT");
+        db.Entry(incident).Reload();
+        Assert.That(incident.AssignedTo, Is.EqualTo(4));
+        Assert.That(db.IncidentHistories.Count(h => h.IncidentId == incident.IncidentId), Is.EqualTo(1));
+        Assert.That(db.Notifications.Count(n => n.IncidentId == incident.IncidentId), Is.EqualTo(1));
+
+        using var note = new HttpRequestMessage(HttpMethod.Post, url + "/notes")
+            { Content = JsonContent.Create(new { note_text = "Investigation started" }) };
+        note.Headers.IfMatch.Add(saved.Headers.ETag!);
+        using var added = await _staff.SendAsync(note);
+        Assert.That(added.StatusCode, Is.EqualTo(HttpStatusCode.Created));
+        Assert.That(added.Headers.ETag, Is.Not.EqualTo(saved.Headers.ETag));
+        await AssertError(await Assign(admin, saved, 5), HttpStatusCode.Conflict, "CONFLICT");
+        using var retry = await Assign(admin, added, 5);
+        Assert.That(retry.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+    }
 }

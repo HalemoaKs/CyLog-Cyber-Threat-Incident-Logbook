@@ -124,20 +124,32 @@ namespace CyLog.Tests
         }
 
         [Test]
-        public void SubmitFeedback_ItStaffOrAdmin_Throws403()
+        public void SubmitFeedback_StaffAndAdminCannotAnswerForAnotherUser()
         {
             Incident staffReported = MakeResolvedIncident(reportedBy: _staff.UserId);
             Incident adminReported = MakeResolvedIncident(reportedBy: _admin.UserId);
 
             var staffEx = Assert.Throws<IncidentLifecycleException>(() =>
-                _feedbackService.SubmitFeedback(staffReported.IncidentId, new ReporterFeedbackRequest { Answer = "Fixed" }, _staff));
+                _feedbackService.SubmitFeedback(adminReported.IncidentId, new ReporterFeedbackRequest { Answer = "Fixed" }, _staff));
             Assert.That(staffEx!.StatusCode, Is.EqualTo(403));
             Assert.That(staffEx.Code, Is.EqualTo("FORBIDDEN"));
 
             var adminEx = Assert.Throws<IncidentLifecycleException>(() =>
-                _feedbackService.SubmitFeedback(adminReported.IncidentId, new ReporterFeedbackRequest { Answer = "Fixed" }, _admin));
+                _feedbackService.SubmitFeedback(staffReported.IncidentId, new ReporterFeedbackRequest { Answer = "Fixed" }, _admin));
             Assert.That(adminEx!.StatusCode, Is.EqualTo(403));
             Assert.That(adminEx.Code, Is.EqualTo("FORBIDDEN"));
+        }
+
+        [Test]
+        public void SubmitFeedback_StaffAndAdminCanAnswerOwnReports()
+        {
+            foreach (var owner in new[] { _staff, _admin })
+            {
+                var incident = MakeResolvedIncident(reportedBy: owner.UserId);
+                _feedbackService.SubmitFeedback(incident.IncidentId, new ReporterFeedbackRequest { Answer = "Fixed" }, owner);
+                Assert.That(incident.ReporterFeedback, Is.EqualTo("Fixed"));
+                Assert.That(_db.IncidentHistories.Single(h => h.IncidentId == incident.IncidentId).ChangedBy, Is.EqualTo(owner.UserId));
+            }
         }
 
         [Test]

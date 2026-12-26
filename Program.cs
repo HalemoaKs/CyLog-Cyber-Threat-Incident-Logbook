@@ -203,6 +203,23 @@ namespace CyLog
                 await next();
             });
 
+            app.MapGet("/api/health", async (AppDbContext db, HttpContext http) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+                timeout.CancelAfter(TimeSpan.FromSeconds(3));
+                try
+                {
+                    // Exercise a real application table, even when it contains no rows.
+                    await db.Incidents.AnyAsync(timeout.Token);
+                    return Results.Json(new { status = "healthy" });
+                }
+                catch (Exception) when (!http.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Json(new { status = "unavailable" }, statusCode: 503);
+                }
+            }).AllowAnonymous();
+
             app.MapStaticAssets();
             app.MapControllers();
             app.MapControllerRoute(
