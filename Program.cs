@@ -25,9 +25,21 @@ namespace CyLog
             // Add services to the container.
             builder.Services.AddControllersWithViews(options => options.Filters.Add<ApiTransactionFilter>());
 
-            // database (SQLite file next to the app, name can be changed in appsettings.json)
-            string connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=cylog.db";
-            builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(connectionString));
+            var connection = builder.Configuration.GetConnectionString("DefaultConnection");
+            bool testing = builder.Environment.IsEnvironment("Testing");
+            if (testing)
+            {
+                builder.Services.AddDbContext<AppDbContext>(options =>
+                    options.UseSqlite(connection ?? throw new InvalidOperationException("A test database is required.")));
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(connection))
+                    connection = builder.Configuration["DATABASE_URL"];
+                var postgres = PostgresConnectionHelper.NormalizeConnectionString(connection ?? string.Empty);
+                // API actions own their transactions. Retrying individual commands would be unsafe.
+                builder.Services.AddDbContext<AppDbContext>(options => options.UseNpgsql(postgres));
+            }
 
             // FR-001, FR-002: cookie session authentication (30-minute inactivity timeout)
             builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -124,14 +136,23 @@ namespace CyLog
 
             var app = builder.Build();
 
-            // create the database and sample data when the app starts
-            // (if the models change, delete cylog.db so it gets created again)
-            using (var scope = app.Services.CreateScope())
+            // PostgreSQL schema and sample data changes require explicit opt-in.
+            bool migrate = builder.Configuration.GetValue<bool>("Database:ApplyMigrations");
+            bool seed = testing || builder.Configuration.GetValue<bool>("Database:SeedSampleData");
+            if (seed || migrate)
             {
+                using var scope = app.Services.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                db.Database.EnsureCreated();
-                DbSeeder.Seed(db);
-                AuthSeeder.SeedPasswords(db);
+                if (testing)
+                    db.Database.EnsureCreated();
+                else if (migrate)
+                    db.Database.Migrate();
+
+                if (seed)
+                {
+                    DbSeeder.Seed(db);
+                    AuthSeeder.SeedPasswords(db);
+                }
             }
 
             // Configure the HTTP request pipeline.
@@ -143,6 +164,20 @@ namespace CyLog
             }
 
             app.UseHttpsRedirection();
+            // JS modules (ui.js, pages/*.js) are imported without a ?v= hash, so force the browser
+            // to revalidate scripts/styles (cheap 304 via ETag) instead of reusing stale cached copies.
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                OnPrepareResponse = ctx =>
+                {
+                    string path = ctx.File.Name;
+                    if (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) ||
+                        path.EndsWith(".css", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ctx.Context.Response.Headers["Cache-Control"] = "no-cache";
+                    }
+                }
+            });
             app.UseRouting();
 
             app.UseAuthentication();
@@ -169,9 +204,10 @@ namespace CyLog
             });
 
             app.MapStaticAssets();
+            app.MapControllers();
             app.MapControllerRoute(
                 name: "default",
-                pattern: "{controller=Home}/{action=Index}/{id?}")
+                pattern: "{controller}/{action}/{id?}")
                 .WithStaticAssets();
 
             return app;

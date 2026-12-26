@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] - CyLog</title>
+    <link rel="icon" type="image/svg+xml" href="~/images/cylog-logo.svg" asp-append-version="true" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="~/css/styles.css" asp-append-version="true" />
+</head>
+<body data-page="@ViewData["Page"]" class="@((string?)ViewData["Page"] == "login" ? "auth-mode" : "app-mode")">
+    <div id="shell" class="app-shell">
+        <aside id="sidebar" class="sidebar" aria-label="Main navigation"></aside>
+        <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+        <div class="app-main-wrap">
+            <header id="topbar" class="topbar"></header>
+
+            <main id="main" class="container">
+                @RenderBody()
+                <noscript>
+                    <div class="alert error">JavaScript is required to use CyLog.</div>
+                </noscript>
+            </main>
+
+            <footer id="footer" class="footer">
+                <span class="footer-brand">CyLog &middot; Cybersecurity Incident Logbook</span>
+                <span class="footer-meta">All incident updates are recorded in an immutable audit trail</span>
+            </footer>
+        </div>
+    </div>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <script type="module" src="~/js/app.js" asp-append-version="true"></script>
+</body>
+</html>

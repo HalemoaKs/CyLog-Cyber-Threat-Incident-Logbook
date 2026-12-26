@@ -1,0 +1,7 @@
+@model int
+@{
+    Layout = "_CyLogLayout";
+    ViewData["Title"] = "Incident #" + Model;
+    ViewData["Page"] = "incident-detail";
+}
+<div id="page" data-id="@Model"></div>

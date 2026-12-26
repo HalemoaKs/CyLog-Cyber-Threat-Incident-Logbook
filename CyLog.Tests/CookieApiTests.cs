@@ -26,7 +26,7 @@ public class CookieApiTests
     {
         _directory = Directory.CreateTempSubdirectory("cylog-tests-");
         var file = Path.Combine(_directory.FullName, "test.db");
-        _app = Program.BuildApp(["--urls=http://127.0.0.1:0",
+        _app = Program.BuildApp(["--environment=Testing", "--urls=http://127.0.0.1:0",
             $"--ConnectionStrings:DefaultConnection=Data Source={file};Pooling=False",
             "--Logging:LogLevel:Default=Error", "--Smtp:Host="]);
         await _app.StartAsync();
