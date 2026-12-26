@@ -28,7 +28,7 @@ namespace CyLog.Services
             _notifications = notifications;
         }
 
-        // POST /api/incidents/{id}/feedback (Reporter, own incident only)
+        // POST /api/incidents/{id}/feedback (original submitter only)
         public ReporterFeedbackResponse SubmitFeedback(int incidentId, ReporterFeedbackRequest? request, User? currentUser)
         {
             // Must be logged in.
@@ -42,8 +42,8 @@ namespace CyLog.Services
                 throw new IncidentLifecycleException(403, "FORBIDDEN", "Your account has been deactivated.");
             }
 
-            // FSD Section 4 Access Control Matrix: only Reporters can confirm whether their own incident is fixed.
-            if (currentUser.Role != "Reporter")
+            // Any supported role may submit a report. Feedback belongs to its original author.
+            if (currentUser.Role is not ("Reporter" or "IT Staff" or "Administrator"))
             {
                 throw new IncidentLifecycleException(403, "FORBIDDEN", "Only the reporter who submitted this incident can submit feedback.");
             }

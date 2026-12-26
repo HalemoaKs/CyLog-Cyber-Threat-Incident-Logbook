@@ -48,3 +48,24 @@ If you modify models or `Data/AppDbContext.cs`, generate a new migration using t
 dotnet tool restore
 dotnet tool run dotnet-ef migrations add <MigrationName> --project CyLog.csproj
 ```
+
+## Editing an incident
+
+Read `GET /api/incidents/{id}` and keep the response's quoted `ETag` with the displayed incident.
+Send that value unchanged in `If-Match` when saving assignment, status, resolution, feedback,
+closure review, phishing review, notes or checklist changes. Each successful write returns the
+next tag. Use it for the next edit, including the status change after saving a resolution.
+The displayed `updated_at` timestamp has lower precision and cannot replace the tag.
+
+A missing or stale tag on an otherwise valid edit returns `409 CONFLICT`. Reload and review
+the latest incident before submitting again. Never automatically retry a stale edit.
+Only the original submitter can provide feedback, including when that person is staff or an administrator.
+
+## Drafts and health checks
+
+Report drafts stay in the current browser tab and can be restored after signing back in as
+the same user. Pasted email is excluded. Submission, explicit sign-out or switching accounts
+clears the draft. Existing unowned browser drafts are discarded.
+
+`GET /api/health` is public. It checks access to the incidents table and returns
+`200` with `{"status":"healthy"}` or `503` with `{"status":"unavailable"}`.

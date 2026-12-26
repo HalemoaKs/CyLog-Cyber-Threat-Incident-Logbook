@@ -193,11 +193,22 @@ namespace CyLog.Data
 
         private void SetUpdatedAt()
         {
+            // Child edits (notes, checklist steps) also invalidate open incident editors.
+            var changedChildren = ChangeTracker.Entries<IncidentNote>()
+                .Where(e => e.State == EntityState.Added).Select(e => e.Entity.IncidentId)
+                .Concat(ChangeTracker.Entries<ChecklistItem>()
+                    .Where(e => e.State == EntityState.Modified).Select(e => e.Entity.IncidentId))
+                .ToHashSet();
             foreach (var entry in ChangeTracker.Entries<Incident>())
             {
-                if (entry.State == EntityState.Added || entry.State == EntityState.Modified)
+                if (entry.State is EntityState.Added or EntityState.Modified || changedChildren.Contains(entry.Entity.IncidentId))
                 {
-                    entry.Entity.UpdatedAt = DateTime.UtcNow;
+                    // PostgreSQL stores microseconds. Keep the returned and persisted versions identical.
+                    long ticks = DateTime.UtcNow.Ticks;
+                    ticks -= ticks % 10;
+                    if (entry.State != EntityState.Added)
+                        ticks = Math.Max(ticks, entry.Property(i => i.UpdatedAt).OriginalValue.Ticks + 10);
+                    entry.Entity.UpdatedAt = new DateTime(ticks, DateTimeKind.Utc);
                 }
             }
         }

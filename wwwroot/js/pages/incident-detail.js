@@ -23,15 +23,23 @@ export async function incidentDetailPage(root, ctx) {
   const holder = el("div");
   root.append(holder);
 
+  // Keep the version on the rendered snapshot, including across two-step resolution.
+  function edit(inc, method, path, body) {
+    return api(method, path, body, {
+      ifMatch: inc.version,
+      onVersion: version => { inc.version = version; }
+    });
+  }
+
   async function load() {
     clear(holder);
     holder.append(loadingState("Loading incident #" + id + "..."));
 
-    let inc;
+    let inc, version;
     let users;
     try {
       [inc, users] = await Promise.all([
-        api("GET", "/api/incidents/" + id),
+        api("GET", "/api/incidents/" + id, null, { onVersion: tag => { version = tag; } }),
         isStaff(me.role) ? loadUsers().catch(() => []) : Promise.resolve([])
       ]);
     } catch (err) {
@@ -41,6 +49,7 @@ export async function incidentDetailPage(root, ctx) {
       return;
     }
     clear(holder);
+    inc.version = version;
     build(inc, users);
   }
 
@@ -183,7 +192,7 @@ export async function incidentDetailPage(root, ctx) {
           toast("Choose a responder first.", "error");
           return;
         }
-        run(btn, () => api("PUT", "/api/incidents/" + inc.incident_id + "/assignment", { assigned_to: Number(control.value) }), "Responder assigned.", load);
+        run(btn, () => edit(inc, "PUT", "/api/incidents/" + inc.incident_id + "/assignment", { assigned_to: Number(control.value) }), "Responder assigned.", load);
       }
     }, icon("userCheck", 14), "Save assignment");
 
@@ -212,7 +221,7 @@ export async function incidentDetailPage(root, ctx) {
           class: "btn primary",
           style: "width:100%",
           onclick: () => run(btn,
-            () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating" }),
+            () => edit(inc, "PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating" }),
             "Status moved to Investigating.", load)
         }, icon("activity", 15), "Start investigating");
         box.append(el("p", { class: "muted small-text" }, "Begin triage and unlock the resolution form."), btn);
@@ -235,7 +244,7 @@ export async function incidentDetailPage(root, ctx) {
             inputPlaceholder: "Explain why this incident is being reopened..."
           });
           if (!reason) return;
-          await run(btn, () => api("PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating", reason: reason }),
+          await run(btn, () => edit(inc, "PATCH", "/api/incidents/" + inc.incident_id + "/status", { status: "Investigating", reason: reason }),
             "Returned to Investigating.", load);
         }
       }, "Return to Investigating");
@@ -288,15 +297,15 @@ export async function incidentDetailPage(root, ctx) {
     const saveBtn = el("button", {
       type: "button",
       class: "btn",
-      onclick: () => run(saveBtn, () => api("PUT", url + "/resolution", payload(false)), "Resolution draft saved.", load)
+      onclick: () => run(saveBtn, () => edit(inc, "PUT", url + "/resolution", payload(false)), "Resolution draft saved.", load)
     }, "Save draft");
 
     const resolveBtn = el("button", {
       type: "button",
       class: "btn primary",
       onclick: () => run(resolveBtn, async () => {
-        await api("PUT", url + "/resolution", payload(true));
-        await api("PATCH", url + "/status", { status: "Resolved" });
+        await edit(inc, "PUT", url + "/resolution", payload(true));
+        await edit(inc, "PATCH", url + "/status", { status: "Resolved" });
       }, "Marked Resolved. Waiting for closure review.", load)
     }, icon("checkCircle", 15), "Save & mark Resolved");
 
@@ -327,7 +336,7 @@ export async function incidentDetailPage(root, ctx) {
           confirmKind: "primary"
         });
         if (!ok) return;
-        await run(approveBtn, () => api("POST", url, { decision: "approve", closure_note: note.value.trim() }), "Incident closed.", load);
+        await run(approveBtn, () => edit(inc, "POST", url, { decision: "approve", closure_note: note.value.trim() }), "Incident closed.", load);
       }
     }, icon("lock", 14), "Approve & close");
 
@@ -345,7 +354,7 @@ export async function incidentDetailPage(root, ctx) {
           inputPlaceholder: "e.g., Root cause needs more detail..."
         });
         if (!reason) return;
-        await run(returnBtn, () => api("POST", url, { decision: "return", reason: reason }), "Returned to Investigating.", load);
+        await run(returnBtn, () => edit(inc, "POST", url, { decision: "return", reason: reason }), "Returned to Investigating.", load);
       }
     }, "Return to Investigating");
 
@@ -377,7 +386,7 @@ export async function incidentDetailPage(root, ctx) {
           toast("Choose Fixed or Not fixed.", "error");
           return;
         }
-        run(btn, () => api("POST", "/api/incidents/" + inc.incident_id + "/feedback", { answer: picked.value, comment: comment.value.trim() }),
+        run(btn, () => edit(inc, "POST", "/api/incidents/" + inc.incident_id + "/feedback", { answer: picked.value, comment: comment.value.trim() }),
           "Thank you for your confirmation.", load);
       }
     }, icon("check", 15), "Submit confirmation");
@@ -399,7 +408,7 @@ export async function incidentDetailPage(root, ctx) {
       el("p", { class: "muted small-text" }, "Confirm or dismiss the automated Possible Phishing flag. The ticket and its audit history remain intact."));
     if (closed) return box;
 
-    const send = (review) => api("PATCH", "/api/incidents/" + inc.incident_id + "/phishing-review", { review: review });
+    const send = (review) => edit(inc, "PATCH", "/api/incidents/" + inc.incident_id + "/phishing-review", { review: review });
     const confirmBtn = el("button", { type: "button", class: "btn primary small", onclick: () => run(confirmBtn, () => send("Confirmed"), "Phishing label confirmed.", load) }, "Confirm");
     const dismissBtn = el("button", { type: "button", class: "btn small", onclick: () => run(dismissBtn, () => send("Dismissed"), "Phishing label dismissed.", load) }, "Dismiss");
     box.append(el("div", { class: "btn-row" }, confirmBtn, dismissBtn));
@@ -463,7 +472,7 @@ export async function incidentDetailPage(root, ctx) {
           class: "btn primary small",
           onclick: () => {
             if (!text.value.trim()) { toast("Write a note first.", "error"); return; }
-            run(btn, () => api("POST", url, { note_text: text.value.trim() }), "Note added.", () => loadNotesInto(pane, inc, users, canAdd));
+            run(btn, () => edit(inc, "POST", url, { note_text: text.value.trim() }), "Note added.", () => loadNotesInto(pane, inc, users, canAdd));
           }
         }, icon("plus", 14), "Add note");
         pane.append(el("div", { style: (notes.length === 0 ? "margin-top:1rem;" : "") + "padding-top:1rem;border-top:1px solid var(--border)" },
@@ -504,7 +513,7 @@ export async function incidentDetailPage(root, ctx) {
           onchange: async (e) => {
             const wanted = e.target.checked;
             try {
-              await api("PATCH", "/api/incidents/" + inc.incident_id + "/checklist/" + item.item_id, { is_done: wanted });
+              await edit(inc, "PATCH", "/api/incidents/" + inc.incident_id + "/checklist/" + item.item_id, { is_done: wanted });
               await loadChecklistInto(pane, inc, users, canTick);
             } catch (err) {
               e.target.checked = !wanted;

@@ -63,6 +63,7 @@ export async function api(method, path, body, options) {
     throw new TypeError("Expected a local /api/ path.");
   }
   const headers = {};
+  if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
   const init = { method, headers, credentials: "same-origin", signal: opts.signal };
   if (body !== undefined && body !== null) {
     headers["Content-Type"] = "application/json";
@@ -83,6 +84,7 @@ export async function api(method, path, body, options) {
     }
     throw err;
   }
+  opts.onVersion?.(res.headers.get("ETag"));
   if (res.status === 204) return null;
   if (res.headers.get("content-type")?.includes("text/csv")) return res.blob();
   const text = await res.text();

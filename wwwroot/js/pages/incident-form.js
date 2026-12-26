@@ -2,6 +2,22 @@ import { api } from "../api.js";
 import { el, field, select, card, icon, badge, alertBox, setFieldError, clearFormErrors, toast, today, TYPES, SEVERITIES } from "../ui.js";
 
 const DRAFT = "cylog_report_draft";
+
+export function clearReportDraft() {
+  sessionStorage.removeItem(DRAFT);
+}
+
+// Discard legacy drafts which have no verifiable owner.
+localStorage.removeItem(DRAFT);
+
+export function retainOwnerDraft(userId) {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(DRAFT));
+    if (draft?.owner === userId) return draft;
+  } catch { /* Discard malformed drafts. */ }
+  clearReportDraft();
+  return {};
+}
 const SLA_HINTS = { Low: "3 days", Medium: "1 day", High: "4 hrs", Critical: "1 hr" };
 
 export async function incidentFormPage(root, ctx) {
@@ -14,12 +30,7 @@ export async function incidentFormPage(root, ctx) {
 
   const resultBox = el("div");
 
-  let draft = {};
-  try {
-    draft = JSON.parse(localStorage.getItem(DRAFT)) || {};
-  } catch (e) {
-    draft = {};
-  }
+  const draft = retainOwnerDraft(ctx.me.user_id);
 
   const date = el("input", { type: "date", max: today(), value: draft.incident_date || today(), required: true });
   const type = select(TYPES, { placeholder: "Choose incident type", value: draft.type });
@@ -70,7 +81,7 @@ export async function incidentFormPage(root, ctx) {
   const emailText = el("textarea", {
     placeholder: "From: ...\nSubject: ...\n\nPaste the full suspicious email here...",
     style: "min-height:110px"
-  }, draft.email_text || "");
+  }, "");
 
   const draftHint = el("span", { class: "muted small-text" }, "");
 
@@ -78,14 +89,14 @@ export async function incidentFormPage(root, ctx) {
     counter.textContent = description.value.length.toLocaleString() + " / 2,000";
   }
   function saveDraft() {
-    localStorage.setItem(DRAFT, JSON.stringify({
+    sessionStorage.setItem(DRAFT, JSON.stringify({
+      owner: ctx.me.user_id,
       incident_date: date.value,
       type: type.value,
       severity: selectedSeverity,
-      description: description.value,
-      email_text: emailText.value
+      description: description.value
     }));
-    draftHint.textContent = "Draft saved automatically";
+    draftHint.textContent = "Draft saved in this tab. Pasted email is excluded.";
   }
 
   for (const node of [date, type, description, emailText]) node.addEventListener("input", saveDraft);
@@ -130,7 +141,7 @@ export async function incidentFormPage(root, ctx) {
       submit.disabled = true;
       try {
         const created = await api("POST", "/api/incidents", body);
-        localStorage.removeItem(DRAFT);
+        clearReportDraft();
         showResult(created);
       } catch (err) {
         if (err && err.field === "incident_date") setFieldError(date, err.message);

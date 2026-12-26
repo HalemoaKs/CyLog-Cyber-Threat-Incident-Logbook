@@ -1,9 +1,9 @@
-import { api, session, qs, list, resetCaches, isStaff, ApiError } from "./api.js";
+import { api, session, qs, list, resetCaches, isStaff } from "./api.js";
 import { el, clear, icon, brandLogo, avatar, alertBox, fmtRelative, showError, toast } from "./ui.js";
 import { loginPage } from "./pages/login.js";
 import { dashboardPage } from "./pages/dashboard.js";
 import { incidentListPage } from "./pages/incident-list.js";
-import { incidentFormPage } from "./pages/incident-form.js";
+import { incidentFormPage, clearReportDraft, retainOwnerDraft } from "./pages/incident-form.js";
 import { incidentDetailPage } from "./pages/incident-detail.js";
 import { notificationsPage } from "./pages/notifications.js";
 import { phishingPage } from "./pages/phishing.js";
@@ -313,7 +313,24 @@ function stopBell() {
   unread = 0;
 }
 
+// Other tabs share the cookie, but each tab owns its own draft.
+const logoutChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("cylog-logout") : null;
+logoutChannel?.addEventListener("message", () => {
+  clearReportDraft();
+  location.replace("/login");
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+window.addEventListener("storage", event => {
+  if (event.key !== "cylog_session") return;
+  const previous = JSON.parse(event.oldValue || "null");
+  const next = session.get();
+  if (previous?.user_id !== next?.user_id) location.reload();
+});
+
 async function logout() {
+  clearReportDraft();
   const me = session.get();
   if (me && me.mode === "cookie") {
     try {
@@ -322,6 +339,7 @@ async function logout() {
       // local session clears either way
     }
   }
+  logoutChannel?.postMessage("logout");
   session.clear();
   resetCaches();
   stopBell();
@@ -395,12 +413,12 @@ async function restoreSession() {
   // Verify the cookie on every boot, including when local storage is empty.
   try {
     const user = await api("GET", "/api/auth/me", null, { noRedirect: true });
+    retainOwnerDraft(user.user_id);
     session.set({ mode: "cookie", user_id: user.user_id, role: user.role, full_name: user.full_name });
   } catch (err) {
-    if (err instanceof ApiError && [401, 403].includes(err.status)) {
-      session.clear();
-      resetCaches();
-    }
+    // Never restore a draft using an unverified cached identity.
+    session.clear();
+    resetCaches();
   }
 }
 
