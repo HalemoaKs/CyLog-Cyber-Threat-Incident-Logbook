@@ -277,7 +277,7 @@ public class IncidentListService
         {
             throw Bad(field + " must be a date like 2026-10-01.", field);
         }
-        return date;
+        return DateTime.SpecifyKind(date, DateTimeKind.Utc);
     }
 
     private static IncidentLifecycleException Bad(string message, string field)

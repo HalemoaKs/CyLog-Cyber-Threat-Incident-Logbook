@@ -196,7 +196,7 @@ namespace CyLog.Services
 
             Incident incident = new Incident
             {
-                IncidentDate = incidentDate,
+                IncidentDate = DateTime.SpecifyKind(incidentDate, DateTimeKind.Utc),
                 Description = description,
                 Type = "Phishing",
                 Severity = cleanSeverity,
