@@ -122,6 +122,7 @@ namespace CyLog
             // Register phishing analyzer and FR-010, FR-013, FR-015, FR-016 services
             builder.Services.AddScoped<IPhishingAnalyzer, PhishingAnalyzer>();
             builder.Services.AddScoped<PhishingService>();
+            if (!testing) builder.Services.AddHostedService<PhishingRetryWorker>();
             builder.Services.AddScoped<ClosureService>();
             builder.Services.AddScoped<IncidentNoteService>();
 
@@ -181,6 +182,23 @@ namespace CyLog
             app.UseRouting();
 
             app.UseAuthentication();
+            app.Use(async (context, next) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    if (context.Response.StatusCode == StatusCodes.Status403Forbidden)
+                    {
+                        // Do not include request bodies, query strings or raw paths in security logs.
+                        var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+                        var actor = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                        app.Logger.LogWarning(new EventId(403, "AccessDenied"),
+                            "Access denied for user {UserId} on {Method} {Route} resource {ResourceId}",
+                            actor, context.Request.Method, route, context.Request.RouteValues["id"]);
+                    }
+                    return Task.CompletedTask;
+                });
+                await next();
+            });
             app.UseAuthorization();
 
             app.Use(async (context, next) =>

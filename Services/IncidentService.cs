@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 using System.Text.Json;
 using CyLog.Data;
@@ -185,29 +186,10 @@ namespace CyLog.Services
             _history.RecordHistory(incident.IncidentId, currentUser.UserId, "status", null, incident.Status);
             _notifications.NotifyAdministrators(incident.IncidentId, $"Incident #{incident.IncidentId} was reported.");
 
-            // save linked phishing_analyses row + history entry when flagged as Possible Phishing (FSD Section 7 & BR-8)
-            if (!analyzerFailed && analysisResult != null && analysisResult.IsPossiblePhishing)
-            {
-                string excerptSource = rawEmailText ?? description;
-                string maskedExcerpt = PhishingService.MaskSensitiveData(excerptSource);
-                if (maskedExcerpt.Length > 500)
-                {
-                    maskedExcerpt = maskedExcerpt.Substring(0, 500);
-                }
-
-                PhishingAnalysis record = new PhishingAnalysis
-                {
-                    AnalyzedBy = currentUser.UserId,
-                    EmailExcerpt = maskedExcerpt,
-                    RiskLevel = analysisResult.RiskLevel,
-                    Indicators = JsonSerializer.Serialize(analysisResult.Indicators),
-                    IncidentId = incident.IncidentId,
-                    CreatedAt = now
-                };
-
-                _db.PhishingAnalyses.Add(record);
-                _history.RecordHistory(incident.IncidentId, currentUser.UserId, "phishing_label", null, "Possible Phishing");
-            }
+            if (analyzerFailed)
+                _history.RecordHistory(incident.IncidentId, incident.ReportedBy, CheckField, null, Pending);
+            else if (analysisResult?.IsPossiblePhishing == true)
+                RecordFlag(incident, analysisResult, now);
             _db.SaveChanges();
             if (transaction != null)
             {
@@ -238,6 +220,54 @@ namespace CyLog.Services
             }
 
             return response;
+        }
+
+        // The original report owns the check. A null label alone also occurs on legacy
+        // incidents, so only retry explicit failures. Never persist unmasked retry input.
+        private const string CheckField = "phishing_check";
+        private const string Pending = "Not done";
+
+        private IQueryable<Incident> PendingChecks() =>
+            _db.Incidents.Where(i => i.Status != "Closed" && i.PhishingLabel == null &&
+                i.PhishingReview == null && _db.IncidentHistories.Any(h =>
+                    h.IncidentId == i.IncidentId && h.FieldChanged == CheckField && h.NewValue == Pending));
+
+        public Task<List<int>> PendingCheckIdsAsync(int after, CancellationToken token) =>
+            PendingChecks().OrderBy(i => i.IncidentId <= after).ThenBy(i => i.IncidentId)
+                .Select(i => i.IncidentId).Take(50).ToListAsync(token);
+
+        public async Task RetryCheckAsync(int id, CancellationToken token)
+        {
+            var incident = await PendingChecks().SingleOrDefaultAsync(i => i.IncidentId == id, token);
+            if (incident == null) return;
+
+            var result = _analyzer.Analyze(incident.Description, incident.EmailText);
+            incident.PhishingLabel = result.IsPossiblePhishing ? "Possible Phishing" : "None";
+            _history.RecordHistory(id, incident.ReportedBy, CheckField, Pending, "Completed");
+            if (result.IsPossiblePhishing)
+            {
+                incident.PhishingReview = "Unreviewed";
+                RecordFlag(incident, result, DateTime.UtcNow);
+                _notifications.NotifyAdministrators(id, $"Incident #{id} was flagged as Possible Phishing on retry.");
+            }
+
+            // One EF transaction. UpdatedAt rejects a competing retry, review or closure.
+            await _db.SaveChangesAsync(token);
+        }
+
+        private void RecordFlag(Incident incident, PhishingAnalysisResult result, DateTime now)
+        {
+            var excerpt = PhishingService.MaskSensitiveData(incident.EmailText ?? incident.Description);
+            _db.PhishingAnalyses.Add(new PhishingAnalysis
+            {
+                AnalyzedBy = incident.ReportedBy,
+                EmailExcerpt = excerpt[..Math.Min(500, excerpt.Length)],
+                RiskLevel = result.RiskLevel,
+                Indicators = JsonSerializer.Serialize(result.Indicators),
+                IncidentId = incident.IncidentId,
+                CreatedAt = now
+            });
+            _history.RecordHistory(incident.IncidentId, incident.ReportedBy, "phishing_label", null, "Possible Phishing");
         }
 
         // =====================================================

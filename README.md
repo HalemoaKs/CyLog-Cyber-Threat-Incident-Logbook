@@ -69,3 +69,18 @@ clears the draft. Existing unowned browser drafts are discarded.
 
 `GET /api/health` is public. It checks access to the incidents table and returns
 `200` with `{"status":"healthy"}` or `503` with `{"status":"unavailable"}`.
+
+### Phishing retries and access logs
+
+Outside the Testing environment, CyLog checks for failed report scans every minute.
+Each pass handles up to 50 incidents. A failed scan records a `phishing_check`
+history entry with value `Not done`. The worker uses the saved description and
+masked email, skips closed or already labeled/reviewed incidents, and records
+`Completed` under the original reporter when the deferred scan succeeds.
+A positive result also creates a linked analysis and an administrator notification.
+This worker can write to the configured database even when seeding and migrations
+are disabled. Use an isolated database for testing.
+
+Denied requests emit a structured warning named `AccessDenied` (event 403)
+with the cookie user ID, HTTP method, route template and resource ID. Keep
+warning-level application logs enabled to retain these events.

@@ -520,6 +520,55 @@ namespace CyLog.Tests
             Assert.That(saved.PhishingLabel, Is.Null);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailedCheckSurvivesReloadAndCompletesOnlyOnce(bool suspicious)
+        {
+            var broken = new IncidentService(_db, new FailingPhishingAnalyzer(), _historyService, TestNotifications.Create(_db));
+            var report = broken.CreateIncident(new CreateIncidentRequest
+            {
+                IncidentDate = "2026-10-24", Type = "Other", Severity = "Low",
+                Description = "Screen issue",
+                EmailText = suspicious ? "Dear user, verify your password immediately at http://tinyurl.com/reset123." : null
+            }, _reporter, new DateTime(2026, 10, 24, 1, 0, 0, DateTimeKind.Utc));
+            var id = report.IncidentId;
+            _db.ChangeTracker.Clear();
+            Assert.That(await broken.PendingCheckIdsAsync(0, default), Is.EqualTo(new[] { id }));
+            Assert.ThrowsAsync<InvalidOperationException>(() => broken.RetryCheckAsync(id, default));
+            _db.ChangeTracker.Clear();
+            await _incidentService.RetryCheckAsync(id, default);
+            _db.ChangeTracker.Clear();
+            await _incidentService.RetryCheckAsync(id, default);
+            Assert.That(await broken.PendingCheckIdsAsync(0, default), Is.Empty);
+            var incident = _db.Incidents.Single();
+            Assert.That(incident.PhishingLabel, Is.EqualTo(suspicious ? "Possible Phishing" : "None"));
+            Assert.That(incident.Type, Is.EqualTo("Other"));
+            Assert.That(_db.PhishingAnalyses.Count(), Is.EqualTo(suspicious ? 1 : 0));
+            Assert.That(_db.Notifications.Count(n => n.Message.Contains("on retry")), Is.EqualTo(suspicious ? 1 : 0));
+            var checks = _db.IncidentHistories.Where(h => h.FieldChanged == "phishing_check")
+                .OrderBy(h => h.HistoryId).ToList();
+            Assert.That(checks.Select(h => h.NewValue), Is.EqualTo(new[] { "Not done", "Completed" }));
+            Assert.That(checks.All(h => h.ChangedBy == _reporter.UserId), Is.True);
+        }
+
+        [Test]
+        public async Task RetrySkipsClosedReviewedAndLegacyIncidents()
+        {
+            foreach (var kind in new[] { "closed", "reviewed", "legacy" })
+            {
+                var incident = new Incident { ReportedBy = _reporter.UserId, Type = "Other", Severity = "Low",
+                    Status = kind == "closed" ? "Closed" : "Open", Description = kind,
+                    PhishingReview = kind == "reviewed" ? "Dismissed" : null };
+                _db.Incidents.Add(incident);
+                _db.SaveChanges();
+                if (kind != "legacy")
+                    _historyService.RecordHistoryAndSave(incident.IncidentId, _reporter.UserId, "phishing_check", null, "Not done");
+                await _incidentService.RetryCheckAsync(incident.IncidentId, default);
+            }
+            Assert.That(await _incidentService.PendingCheckIdsAsync(0, default), Is.Empty);
+            Assert.That(_db.Incidents.All(i => i.PhishingLabel == null), Is.True);
+        }
+
         [Test]
         public void CreateIncident_Unauthenticated_Throws401()
         {

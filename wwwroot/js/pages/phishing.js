@@ -27,7 +27,7 @@ export async function phishingPage(root, ctx) {
       e.preventDefault();
       clearFormErrors(form);
       if (body.value.trim().length < 20) {
-        setFieldError(body, "Paste the full email text to analyze (at least 20 characters).");
+        setFieldError(body, "Paste the full email text to analyze.");
         body.focus();
         return;
       }
