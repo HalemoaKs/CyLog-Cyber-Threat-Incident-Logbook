@@ -162,7 +162,7 @@ namespace CyLog.Services
 
             Incident incident = new Incident
             {
-                IncidentDate = parsedDate.Date,
+                IncidentDate = DateTime.SpecifyKind(parsedDate.Date, DateTimeKind.Utc),
                 Description = description,
                 Type = cleanType,
                 Severity = cleanSeverity,
