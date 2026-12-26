@@ -19,13 +19,13 @@ namespace CyLog.Services
         // Outcomes where the reporter is informed and may comment, but confirmation is not required (BR-11).
         private static readonly string[] InformationalOutcomes = { "False Alarm", "Duplicate", "Accepted Risk" };
 
-        // Optional hook so tests (and later FR-018) can observe notifications sent by this service.
-        public Action<int, int, string>? OnNotify { get; set; }
+        private readonly NotificationService _notifications;
 
-        public ReporterFeedbackService(AppDbContext db, IncidentHistoryService history)
+        public ReporterFeedbackService(AppDbContext db, IncidentHistoryService history, NotificationService notifications)
         {
             _db = db;
             _history = history;
+            _notifications = notifications;
         }
 
         // POST /api/incidents/{id}/feedback (Reporter, own incident only)
@@ -110,6 +110,8 @@ namespace CyLog.Services
                     CreatedAt = DateTime.UtcNow
                 };
                 _db.IncidentNotes.Add(note);
+                if (cleanAnswer == null)
+                    _history.RecordHistory(incidentId, currentUser.UserId, "reporter_comment", null, "Added");
             }
 
             bool returnedToInvestigating = false;
@@ -129,9 +131,9 @@ namespace CyLog.Services
                 incident.Status = "Investigating";
                 returnedToInvestigating = true;
 
-                // Record reporter's feedback change (by reporter) and automatic return (by system, changedBy = 0).
+                // Record reporter's feedback change (by reporter) and automatic return.
                 _history.RecordHistory(incident.IncidentId, currentUser.UserId, "reporter_feedback", oldFeedback, "Not fixed");
-                _history.RecordHistory(incident.IncidentId, 0, "status", oldStatus, "Investigating");
+                _history.RecordHistory(incident.IncidentId, currentUser.UserId, "status", oldStatus, "Investigating");
             }
             else
             {
@@ -142,8 +144,6 @@ namespace CyLog.Services
                 }
             }
 
-            _db.SaveChanges();
-
             // BR-11: Notify the assigned responder when the incident is automatically returned to Investigating.
             if (returnedToInvestigating && incident.AssignedTo.HasValue)
             {
@@ -151,9 +151,19 @@ namespace CyLog.Services
                     ? "Reporter marked incident #" + incident.IncidentId + " as Not fixed (returned to Investigating): " + comment
                     : "Reporter marked incident #" + incident.IncidentId + " as Not fixed. Incident returned to Investigating.";
 
-                NotifyUserStub(incident.AssignedTo.Value, incident.IncidentId, message);
+                _notifications.NotifyUser(incident.AssignedTo.Value, incident.IncidentId, message);
             }
 
+            else if (cleanAnswer == "Fixed")
+            {
+                _notifications.NotifyAdministrators(incidentId, $"Reporter confirmed incident #{incidentId} is fixed.");
+            }
+            else if (comment != "" && incident.AssignedTo.HasValue)
+            {
+                _notifications.NotifyUser(incident.AssignedTo.Value, incidentId, $"Reporter commented on incident #{incidentId}.");
+            }
+
+            _db.SaveChanges();
             return new ReporterFeedbackResponse
             {
                 IncidentId = incident.IncidentId,
@@ -197,15 +207,6 @@ namespace CyLog.Services
             }
 
             return null;
-        }
-
-        private void NotifyUserStub(int userId, int incidentId, string message)
-        {
-            // TODO: connect to FR-018 notifications table
-            if (OnNotify != null)
-            {
-                OnNotify(userId, incidentId, message);
-            }
         }
     }
 }

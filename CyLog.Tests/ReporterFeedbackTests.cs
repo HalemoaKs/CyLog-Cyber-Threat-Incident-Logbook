@@ -51,14 +51,14 @@ namespace CyLog.Tests
             _db.SaveChanges();
 
             _historyService = new IncidentHistoryService(_db);
-            _noteService = new IncidentNoteService(_db);
             var notifications = new NotificationService(
                 _db,
                 new ConfigurationBuilder().Build(),
                 NullLogger<NotificationService>.Instance);
+            _noteService = new IncidentNoteService(_db, _historyService, notifications);
             _lifecycleService = new IncidentLifecycleService(_db, _historyService, notifications);
-            _closureService = new ClosureService(_db, _historyService);
-            _feedbackService = new ReporterFeedbackService(_db, _historyService);
+            _closureService = new ClosureService(_db, _historyService, notifications);
+            _feedbackService = new ReporterFeedbackService(_db, _historyService, notifications);
         }
 
         [TearDown]
@@ -256,12 +256,9 @@ namespace CyLog.Tests
         }
 
         [Test]
-        public void SubmitFeedback_NotFixedAnswer_ReturnsToInvestigating_NotifiesResponder_AddsNote_LogsSystemHistory()
+        public void SubmitFeedback_NotFixedAnswer_ReturnsToInvestigating_NotifiesResponder_AddsNote_LogsReporterHistory()
         {
             Incident incident = MakeResolvedIncident("Fixed");
-
-            var notifications = new List<(int UserId, int IncidentId, string Message)>();
-            _feedbackService.OnNotify = (userId, incId, msg) => notifications.Add((userId, incId, msg));
 
             ReporterFeedbackResponse res = _feedbackService.SubmitFeedback(
                 incident.IncidentId,
@@ -283,7 +280,7 @@ namespace CyLog.Tests
             Assert.That(note.AuthorId, Is.EqualTo(_reporter.UserId));
             Assert.That(note.NoteText, Is.EqualTo("I still get the same email."));
 
-            // Audit history contains reporter_feedback (by reporter) AND status return (by system = null).
+            // Audit history contains reporter_feedback (by reporter) AND status return (by reporter).
             List<IncidentHistory> historyRows = _db.IncidentHistories
                 .Where(h => h.IncidentId == incident.IncidentId)
                 .OrderBy(h => h.HistoryId)
@@ -298,9 +295,10 @@ namespace CyLog.Tests
             IncidentHistory statusHistory = historyRows.Single(h => h.FieldChanged == "status");
             Assert.That(statusHistory.OldValue, Is.EqualTo("Resolved"));
             Assert.That(statusHistory.NewValue, Is.EqualTo("Investigating"));
-            Assert.That(statusHistory.ChangedBy, Is.Null);
+            Assert.That(statusHistory.ChangedBy, Is.EqualTo(_reporter.UserId));
 
             // Assigned responder is notified.
+            var notifications = _db.Notifications.AsNoTracking().ToList();
             Assert.That(notifications.Count, Is.EqualTo(1));
             Assert.That(notifications[0].UserId, Is.EqualTo(_staff.UserId));
             Assert.That(notifications[0].IncidentId, Is.EqualTo(incident.IncidentId));
@@ -313,9 +311,6 @@ namespace CyLog.Tests
         {
             Incident incident = MakeResolvedIncident("Mitigated");
 
-            var notifications = new List<(int UserId, int IncidentId, string Message)>();
-            _feedbackService.OnNotify = (userId, incId, msg) => notifications.Add((userId, incId, msg));
-
             ReporterFeedbackResponse res = _feedbackService.SubmitFeedback(
                 incident.IncidentId,
                 new ReporterFeedbackRequest { Answer = "Not fixed" },
@@ -325,6 +320,7 @@ namespace CyLog.Tests
             Assert.That(res.ReporterFeedback, Is.EqualTo("Not fixed"));
             Assert.That(_db.Incidents.Single(i => i.IncidentId == incident.IncidentId).Status, Is.EqualTo("Investigating"));
             Assert.That(_db.IncidentNotes.Count(), Is.EqualTo(0));
+            var notifications = _db.Notifications.AsNoTracking().ToList();
             Assert.That(notifications.Count, Is.EqualTo(1));
         }
 

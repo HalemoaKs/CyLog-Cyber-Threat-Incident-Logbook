@@ -1,5 +1,4 @@
 using System.Text;
-using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -11,12 +10,12 @@ namespace CyLog.Controllers;
 public class IncidentExportController : ControllerBase
 {
     private readonly IncidentExportService _export;
-    private readonly AppDbContext _db;
+    private readonly CurrentUserService _currentUserService;
 
-    public IncidentExportController(IncidentExportService export, AppDbContext db)
+    public IncidentExportController(IncidentExportService export, CurrentUserService currentUserService)
     {
         _export = export;
-        _db = db;
+        _currentUserService = currentUserService;
     }
 
     // FR-009: GET api/incidents/export?status=Resolved&date_from=2026-10-01
@@ -48,7 +47,7 @@ public class IncidentExportController : ControllerBase
             filter.Overdue = overdue;
             filter.ResolutionOutcome = resolutionOutcome;
 
-            var user = GetCurrentUser();
+            var user = _currentUserService.GetCurrentUser(User);
             string csv = _export.BuildCsv(user, filter);
 
             // UTF-8 with BOM so Excel shows accents correctly
@@ -97,43 +96,4 @@ public class IncidentExportController : ControllerBase
         }
     }
 
-    // TEMPORARY auth (until FR-001/002). Copied from IncidentLifecycleController.
-    private User? GetCurrentUser()
-    {
-        string unauthenticated = Request.Headers["X-Unauthenticated"].ToString();
-        if (unauthenticated.Equals("true", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        string idHeader = Request.Headers["X-User-Id"].ToString().Trim();
-        string roleHeader = Request.Headers["X-User-Role"].ToString().Trim();
-
-        if (idHeader != "")
-        {
-            if (!int.TryParse(idHeader, out int userId))
-            {
-                return null;
-            }
-
-            User? user = _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
-
-            // if both headers are sent they have to match
-            if (user != null && roleHeader != "" && user.Role != roleHeader)
-            {
-                return null;
-            }
-
-            return user;
-        }
-        else if (roleHeader != "")
-        {
-            return _db.Users.Where(u => u.Role == roleHeader && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-        else
-        {
-            // default: an active IT Staff user
-            return _db.Users.Where(u => u.Role == "IT Staff" && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-    }
 }

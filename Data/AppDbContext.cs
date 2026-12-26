@@ -26,6 +26,10 @@ namespace CyLog.Data
         {
             base.OnModelCreating(modelBuilder);
 
+            modelBuilder.Entity<Incident>().Property(i => i.UpdatedAt).IsConcurrencyToken();
+            modelBuilder.Entity<PhishingAnalysis>().Property(a => a.IncidentId).IsConcurrencyToken();
+            modelBuilder.Entity<ChecklistItem>().Property(c => c.IsDone).IsConcurrencyToken();
+
             // foreign keys on the incidents table (Restrict = can't delete a user/incident that is still used)
             modelBuilder.Entity<Incident>()
                 .HasOne<User>()

@@ -2,6 +2,7 @@ using System.Security.Claims;
 using CyLog.Data;
 using CyLog.Models;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.EntityFrameworkCore;
 
 namespace CyLog.Services
 {
@@ -29,7 +30,7 @@ namespace CyLog.Services
             }
 
             // always check database so deactivated users or role changes take effect immediately
-            return _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
+            return _db.Users.AsNoTracking().FirstOrDefault(u => u.UserId == userId && u.IsActive);
         }
 
         public ClaimsPrincipal BuildClaimsPrincipal(User user)

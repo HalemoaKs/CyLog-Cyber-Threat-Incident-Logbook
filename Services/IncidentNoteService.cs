@@ -10,10 +10,15 @@ namespace CyLog.Services
     public class IncidentNoteService
     {
         private readonly AppDbContext _db;
+        private readonly NotificationService _notifications;
 
-        public IncidentNoteService(AppDbContext db)
+        private readonly IncidentHistoryService _history;
+
+        public IncidentNoteService(AppDbContext db, IncidentHistoryService history, NotificationService notifications)
         {
             _db = db;
+            _notifications = notifications;
+            _history = history;
         }
 
         // GET /api/incidents/{id}/notes (IT Staff, Administrator)
@@ -78,7 +83,7 @@ namespace CyLog.Services
             }
 
             // FSD Section 4 & 7: Only the assigned responder or an Administrator can add notes.
-            if (currentUser.Role != "Administrator" && incident.AssignedTo != currentUser.UserId)
+            if (currentUser.Role != "Administrator" && (currentUser.Role != "IT Staff" || incident.AssignedTo != currentUser.UserId))
             {
                 throw new IncidentLifecycleException(403, "FORBIDDEN", "Only the assigned responder or an Administrator can add notes.");
             }
@@ -104,6 +109,11 @@ namespace CyLog.Services
             };
 
             _db.IncidentNotes.Add(note);
+            _history.RecordHistory(incidentId, currentUser.UserId, "note", null, "Added");
+            if (incident.AssignedTo.HasValue && incident.AssignedTo != currentUser.UserId)
+                _notifications.NotifyUser(incident.AssignedTo.Value, incidentId, $"A note was added to incident #{incidentId}.");
+            else
+                _notifications.NotifyAdministrators(incidentId, $"A note was added to incident #{incidentId}.");
             _db.SaveChanges();
 
             return new CreateNoteResponse

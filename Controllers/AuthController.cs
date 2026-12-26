@@ -23,6 +23,7 @@ namespace CyLog.Controllers
         }
 
         // POST /api/auth/register
+        [Microsoft.AspNetCore.Authorization.AllowAnonymous]
         [HttpPost("register")]
         public IActionResult Register([FromBody] RegisterRequest? request)
         {
@@ -42,6 +43,7 @@ namespace CyLog.Controllers
         }
 
         // POST /api/auth/login
+        [Microsoft.AspNetCore.Authorization.AllowAnonymous]
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequest? request)
         {

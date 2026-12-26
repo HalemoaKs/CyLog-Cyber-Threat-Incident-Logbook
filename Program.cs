@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using CyLog.Data;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -10,10 +11,19 @@ namespace CyLog
     {
         public static void Main(string[] args)
         {
-            var builder = WebApplication.CreateBuilder(args);
+            BuildApp(args).Run();
+        }
+
+        public static WebApplication BuildApp(string[] args)
+        {
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+            {
+                Args = args,
+                ApplicationName = typeof(Program).Assembly.GetName().Name
+            });
 
             // Add services to the container.
-            builder.Services.AddControllersWithViews();
+            builder.Services.AddControllersWithViews(options => options.Filters.Add<ApiTransactionFilter>());
 
             // database (SQLite file next to the app, name can be changed in appsettings.json)
             string connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=cylog.db";
@@ -29,6 +39,22 @@ namespace CyLog
                     options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                     options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
                     options.SlidingExpiration = true;
+                    // Renew on each authenticated request for a full 30 minutes of inactivity.
+                    options.Events.OnValidatePrincipal = context =>
+                    {
+                        var users = context.HttpContext.RequestServices.GetRequiredService<CurrentUserService>();
+                        var user = users.GetCurrentUser(context.Principal);
+                        if (user == null)
+                        {
+                            context.RejectPrincipal();
+                        }
+                        else
+                        {
+                            context.ReplacePrincipal(users.BuildClaimsPrincipal(user));
+                            context.ShouldRenew = true;
+                        }
+                        return Task.CompletedTask;
+                    };
                     options.Events.OnRedirectToLogin = context =>
                     {
                         if (context.Request.Path.StartsWithSegments("/api"))
@@ -122,13 +148,33 @@ namespace CyLog
             app.UseAuthentication();
             app.UseAuthorization();
 
+            app.Use(async (context, next) =>
+            {
+                if (context.Request.Path.StartsWithSegments("/api") &&
+                    context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Authorization.IAllowAnonymous>() == null)
+                {
+                    if (context.User.Identity?.IsAuthenticated != true)
+                    {
+                        await context.ChallengeAsync();
+                        return;
+                    }
+                    if (!context.User.IsInRole("Reporter") && !context.User.IsInRole("IT Staff") &&
+                        !context.User.IsInRole("Administrator"))
+                    {
+                        await context.ForbidAsync();
+                        return;
+                    }
+                }
+                await next();
+            });
+
             app.MapStaticAssets();
             app.MapControllerRoute(
                 name: "default",
                 pattern: "{controller=Home}/{action=Index}/{id?}")
                 .WithStaticAssets();
 
-            app.Run();
+            return app;
         }
     }
 }

@@ -14,7 +14,7 @@ public class IncidentHistory
     [Column("incident_id")]
     public int IncidentId { get; set; }
 
-    // null = the system made the change (example: BR-11 automatic return)
+    // null = the system made the change
     [Column("changed_by")]
     public int? ChangedBy { get; set; }
 

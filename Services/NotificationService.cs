@@ -11,6 +11,15 @@ namespace CyLog.Services;
 public class NotificationService
 {
     private readonly AppDbContext _db;
+    private readonly List<(string Email, int IncidentId, string Message)> _pendingEmails = new();
+
+    internal void SendPendingEmails()
+    {
+        foreach (var item in _pendingEmails)
+            TrySendEmail(item.Email, item.IncidentId, item.Message);
+        _pendingEmails.Clear();
+    }
+
     private readonly IConfiguration _config;
     private readonly ILogger<NotificationService> _logger;
 
@@ -19,6 +28,14 @@ public class NotificationService
         _db = db;
         _config = config;
         _logger = logger;
+        // EF commits implicit transactions before SavedChanges. Explicit transactions
+        // dispatch from the caller only after their outer commit succeeds.
+        db.SavedChanges += (_, _) =>
+        {
+            if (db.Database.CurrentTransaction == null)
+                SendPendingEmails();
+        };
+        db.SaveChangesFailed += (_, _) => _pendingEmails.Clear();
     }
 
     // ---------- called by other features (lifecycle, closure review, ...) ----------
@@ -39,7 +56,7 @@ public class NotificationService
         }
 
         var recipient = _db.Users.FirstOrDefault(u => u.UserId == userId);
-        if (recipient == null)
+        if (recipient == null || !recipient.IsActive)
         {
             return;
         }
@@ -52,7 +69,7 @@ public class NotificationService
         note.CreatedAt = DateTime.UtcNow;
         _db.Notifications.Add(note);
 
-        TrySendEmail(recipient.Email, incidentId, message);
+        _pendingEmails.Add((recipient.Email, incidentId, message));
     }
 
     // Same as NotifyUser but saves right away (use when no other save follows)

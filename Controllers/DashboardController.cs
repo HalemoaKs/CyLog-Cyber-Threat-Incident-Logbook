@@ -1,4 +1,3 @@
-using CyLog.Data;
 using CyLog.Models;
 using CyLog.Models.DTOs;
 using CyLog.Services;
@@ -10,12 +9,12 @@ namespace CyLog.Controllers;
 public class DashboardController : ControllerBase
 {
     private readonly DashboardService _dashboard;
-    private readonly AppDbContext _db;
+    private readonly CurrentUserService _currentUserService;
 
-    public DashboardController(DashboardService dashboard, AppDbContext db)
+    public DashboardController(DashboardService dashboard, CurrentUserService currentUserService)
     {
         _dashboard = dashboard;
-        _db = db;
+        _currentUserService = currentUserService;
     }
 
     // FR-012: GET api/dashboard/summary
@@ -24,7 +23,7 @@ public class DashboardController : ControllerBase
     {
         try
         {
-            var user = GetCurrentUser();
+            var user = _currentUserService.GetCurrentUser(User);
             var result = _dashboard.GetSummary(user);
             return Ok(result);
         }
@@ -63,43 +62,4 @@ public class DashboardController : ControllerBase
         }
     }
 
-    // TEMPORARY auth (until FR-001/002). Copied from IncidentLifecycleController.
-    private User? GetCurrentUser()
-    {
-        string unauthenticated = Request.Headers["X-Unauthenticated"].ToString();
-        if (unauthenticated.Equals("true", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        string idHeader = Request.Headers["X-User-Id"].ToString().Trim();
-        string roleHeader = Request.Headers["X-User-Role"].ToString().Trim();
-
-        if (idHeader != "")
-        {
-            if (!int.TryParse(idHeader, out int userId))
-            {
-                return null;
-            }
-
-            User? user = _db.Users.FirstOrDefault(u => u.UserId == userId && u.IsActive);
-
-            // if both headers are sent they have to match
-            if (user != null && roleHeader != "" && user.Role != roleHeader)
-            {
-                return null;
-            }
-
-            return user;
-        }
-        else if (roleHeader != "")
-        {
-            return _db.Users.Where(u => u.Role == roleHeader && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-        else
-        {
-            // default: an active IT Staff user
-            return _db.Users.Where(u => u.Role == "IT Staff" && u.IsActive).OrderBy(u => u.UserId).FirstOrDefault();
-        }
-    }
 }
